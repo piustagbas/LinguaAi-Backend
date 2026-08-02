@@ -2,10 +2,13 @@ import mongoose from 'mongoose';
 
 const connectDB = async (): Promise<void> => {
   try {
-    const mongoURI = process.env.MONGODB_URI || 'mongodb://localhost:27017/lingua_call';
-    
-    const conn = await mongoose.connect(mongoURI);
-    
+    // Prefer 127.0.0.1 over "localhost" to avoid IPv6 (::1) connection failures
+    const mongoURI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/lingua_call';
+
+    const conn = await mongoose.connect(mongoURI, {
+      serverSelectionTimeoutMS: 10000,
+    });
+
     console.log(`MongoDB Connected: ${conn.connection.host}`);
   } catch (error) {
     console.error('Database connection error:', error);

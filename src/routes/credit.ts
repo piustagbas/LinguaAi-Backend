@@ -1,20 +1,12 @@
 import express from 'express';
 import { protect } from '../middleware/auth';
+import { getCredits, getTransactionHistory } from '../controllers/creditController';
 
 const router = express.Router();
 
-// All routes require authentication
 router.use(protect);
 
-// Placeholder routes - will implement later
-router.get('/', (req, res) => {
-  res.json({ message: 'Credit routes - coming soon' });
-});
+router.get('/', getCredits);
+router.get('/transactions', getTransactionHistory);
 
 export default router;
-
-
-
-
-
-

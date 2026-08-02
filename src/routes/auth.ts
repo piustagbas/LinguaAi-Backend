@@ -8,12 +8,15 @@ import {
   assignVoIPNumber,
   forgotPassword,
   resetPassword,
+  googleSignIn,
+  googleOAuthRedirect,
+  googleOAuthCallback,
+  appleSignIn,
 } from '../controllers/authController';
 import { protect } from '../middleware/auth';
 
 const router = express.Router();
 
-// Validation middleware
 const registerValidation = [
   body('name').trim().isLength({ min: 2, max: 50 }).withMessage('Name must be between 2 and 50 characters'),
   body('email').isEmail().normalizeEmail().withMessage('Please provide a valid email'),
@@ -30,7 +33,6 @@ const otpValidation = [
   body('otp').isLength({ min: 6, max: 6 }).isNumeric().withMessage('OTP must be 6 digits'),
 ];
 
-// Routes
 router.post('/register', registerValidation, register);
 router.post('/login', loginValidation, login);
 router.post('/verify-otp', otpValidation, verifyOTP);
@@ -38,14 +40,13 @@ router.post('/resend-otp', body('email').isEmail().normalizeEmail(), resendOTP);
 router.post('/assign-voip', protect, assignVoIPNumber);
 router.post('/forgot-password', body('email').isEmail().normalizeEmail(), forgotPassword);
 router.post('/reset-password', [
-  body('token').notEmpty().withMessage('Reset token is required'),
+  body('email').isEmail().normalizeEmail().withMessage('Valid email is required'),
+  body('code').isLength({ min: 6, max: 6 }).withMessage('Reset code must be 6 digits'),
   body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters'),
 ], resetPassword);
+router.post('/google', googleSignIn);
+router.get('/google', googleOAuthRedirect);
+router.get('/google/callback', googleOAuthCallback);
+router.post('/apple', appleSignIn);
 
 export default router;
-
-
-
-
-
-

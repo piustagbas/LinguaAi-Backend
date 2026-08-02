@@ -6,14 +6,23 @@ export interface IUser extends Document {
   email: string;
   phone?: string;
   password?: string;
-  voipNumber?: string;
   credits: number;
+  trialStartDate?: Date;
+  trialActive: boolean;
+  isPremium: boolean;
+  premiumUntil?: Date;
+  numbers: string[];
+  activeNumber?: string;
   isVerified: boolean;
   otp?: string;
   otpExpires?: Date;
   resetCode?: string;
   resetCodeExpires?: Date;
   preferredLanguages: string[];
+  googleId?: string;
+  appleId?: string;
+  authProvider: 'local' | 'google' | 'apple';
+  customVoiceModelPath?: string;
   createdAt: Date;
   updatedAt: Date;
   comparePassword(candidatePassword: string): Promise<boolean>;
@@ -44,15 +53,30 @@ const userSchema = new Schema<IUser>({
     minlength: [6, 'Password must be at least 6 characters'],
     select: false,
   },
-  voipNumber: {
-    type: String,
-    unique: true,
-    sparse: true,
-  },
   credits: {
     type: Number,
-    default: 100, // Free credits for new users
+    default: 1000,
     min: [0, 'Credits cannot be negative'],
+  },
+  trialStartDate: {
+    type: Date,
+  },
+  trialActive: {
+    type: Boolean,
+    default: true,
+  },
+  isPremium: {
+    type: Boolean,
+    default: false,
+  },
+  premiumUntil: {
+    type: Date,
+  },
+  numbers: [{
+    type: String,
+  }],
+  activeNumber: {
+    type: String,
   },
   isVerified: {
     type: Boolean,
@@ -78,19 +102,33 @@ const userSchema = new Schema<IUser>({
     type: String,
     default: ['English'],
   }],
+  googleId: {
+    type: String,
+    unique: true,
+    sparse: true,
+  },
+  appleId: {
+    type: String,
+    unique: true,
+    sparse: true,
+  },
+  authProvider: {
+    type: String,
+    enum: ['local', 'google', 'apple'],
+    default: 'local',
+  },
+  customVoiceModelPath: {
+    type: String,
+    default: null,
+  },
 }, {
   timestamps: true,
 });
 
-// Index for better query performance
-userSchema.index({ email: 1 });
-userSchema.index({ phone: 1 });
-userSchema.index({ voipNumber: 1 });
+// Indexes are created via unique:true on email and phone fields above
 
-// Hash password before saving
-userSchema.pre('save', async function(this: any, next) {
+userSchema.pre('save', async function (this: any, next) {
   if (!this.isModified('password')) return next();
-  
   try {
     const salt = await bcrypt.genSalt(12);
     this.password = await bcrypt.hash(this.password!, salt);
@@ -100,11 +138,9 @@ userSchema.pre('save', async function(this: any, next) {
   }
 });
 
-// Compare password method
-userSchema.methods.comparePassword = async function(candidatePassword: string): Promise<boolean> {
+userSchema.methods.comparePassword = async function (candidatePassword: string): Promise<boolean> {
   if (!this.password) return false;
   return bcrypt.compare(candidatePassword, this.password);
 };
-
 
 export default mongoose.model<IUser>('User', userSchema);

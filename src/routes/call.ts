@@ -1,20 +1,30 @@
 import express from 'express';
+import { body } from 'express-validator';
 import { protect } from '../middleware/auth';
+import checkCredits from '../middleware/checkCredits';
+import {
+  initiateNewCall,
+  getCallHistory,
+  endActiveCall,
+  twilioVoiceWebhook,
+  twilioStatusWebhook,
+} from '../controllers/callController';
 
 const router = express.Router();
 
-// All routes require authentication
+router.post('/twilio-voice', twilioVoiceWebhook);
+router.post('/twilio-status', twilioStatusWebhook);
+
 router.use(protect);
 
-// Placeholder routes - will implement later
-router.get('/', (req, res) => {
-  res.json({ message: 'Call routes - coming soon' });
-});
+router.get('/', getCallHistory);
+
+router.post('/initiate', checkCredits, [
+  body('receiverNumber').notEmpty().withMessage('Receiver number is required'),
+  body('sourceLanguage').notEmpty().withMessage('Source language is required'),
+  body('targetLanguage').notEmpty().withMessage('Target language is required'),
+], initiateNewCall);
+
+router.post('/:callId/end', endActiveCall);
 
 export default router;
-
-
-
-
-
-

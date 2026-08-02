@@ -1,37 +1,41 @@
 import express from 'express';
+import path from 'path';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import dotenv from 'dotenv';
 import rateLimit from 'express-rate-limit';
-import { connectDB } from './config/database';
 
-// Import routes
 import authRoutes from './routes/auth';
 import userRoutes from './routes/user';
 import callRoutes from './routes/call';
 import chatRoutes from './routes/chat';
 import creditRoutes from './routes/credit';
+import numberRoutes from './routes/numbers';
+import paymentRoutes from './routes/payment';
+import adRoutes from './routes/ads';
+import voiceRoutes from './routes/voice';
+import voiceTranslateRoutes from './routes/voiceTranslate';
+import ttsRoutes from './routes/tts';
+import translateRoutes from './routes/translate';
+import sttRoutes from './routes/stt';
+import fishAudioRoutes from './routes/fishAudio';
+import checkPremiumStatus from './middleware/checkPremiumStatus';
 
-// Load environment variables
 dotenv.config();
 
 const app = express();
 
-// Connect to MongoDB
-connectDB();
-
-// Security middleware
 app.use(helmet());
 
-// CORS configuration - Allow mobile app and web clients
 const allowedOrigins = [
   'http://localhost:3000',
-  'http://localhost:8081', // React Native Expo
-  'http://localhost:19000', // React Native Expo
-  'http://localhost:19006', // React Native Expo Web
-  'http://10.0.2.2:8081', // Android Emulator
-  'http://192.168.0.101:8081', // Physical Device (your local IP)
+  'http://localhost:8081',
+  'http://localhost:19000',
+  'http://localhost:19006',
+  'http://10.0.2.2:8081',
+  'http://192.168.0.101:8081',
+  'http://192.168.100.147:8081',
 ];
 
 if (process.env.CLIENT_URL) {
@@ -40,11 +44,10 @@ if (process.env.CLIENT_URL) {
 
 app.use(cors({
   origin: (origin, callback) => {
-    // Allow requests with no origin (like mobile apps or curl requests)
     if (!origin || allowedOrigins.includes(origin)) {
       callback(null, true);
     } else {
-      callback(null, true); // Allow all in development
+      callback(null, true);
     }
   },
   credentials: true,
@@ -52,24 +55,20 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization'],
 }));
 
-// Rate limiting
 const limiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // limit each IP to 100 requests per windowMs
+  windowMs: 15 * 60 * 1000,
+  max: 100,
   message: 'Too many requests from this IP, please try again later.',
 });
 app.use(limiter);
 
-// Body parsing middleware
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
-// Logging middleware
 if (process.env.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
 
-// Health check endpoint
 app.get('/health', (req, res) => {
   res.status(200).json({
     status: 'success',
@@ -78,14 +77,28 @@ app.get('/health', (req, res) => {
   });
 });
 
-// API routes
 app.use('/api/auth', authRoutes);
+
+// Public routes (before auth)
+app.use('/api/translate', translateRoutes);
+
+// Auto-expire premium if past due
+app.use('/api', checkPremiumStatus);
+
 app.use('/api/user', userRoutes);
 app.use('/api/call', callRoutes);
 app.use('/api/chat', chatRoutes);
 app.use('/api/credit', creditRoutes);
+app.use('/api/numbers', numberRoutes);
+app.use('/api/payments', paymentRoutes);
+app.use('/api/ads', adRoutes);
+app.use('/api/voices', voiceRoutes);
+app.use('/api', voiceTranslateRoutes);
+app.use('/api', ttsRoutes);
+app.use('/api', sttRoutes);
+app.use('/api', fishAudioRoutes);
+app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
-// 404 handler
 app.use((req, res) => {
   res.status(404).json({
     status: 'error',
@@ -93,10 +106,9 @@ app.use((req, res) => {
   });
 });
 
-// Global error handler
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
   console.error('Error:', err);
-  
+
   res.status(err.status || 500).json({
     status: 'error',
     message: err.message || 'Internal server error',
@@ -105,5 +117,3 @@ app.use((err: any, req: express.Request, res: express.Response, next: express.Ne
 });
 
 export default app;
-
-

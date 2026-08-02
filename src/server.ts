@@ -1,31 +1,38 @@
 import app from './app';
+import { createServer } from 'http';
+import { initializeSocket } from './sockets';
+import { connectDB } from './config/database';
 
 const PORT = process.env.PORT || 5000;
 
-const server = app.listen(PORT, () => {
-  console.log(`🚀 Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
-  console.log(`📱 API available at http://localhost:${PORT}`);
-  console.log(`🔗 Health check: http://localhost:${PORT}/health`);
+const httpServer = createServer(app);
+let io: ReturnType<typeof initializeSocket>;
+
+connectDB().then(() => {
+  io = initializeSocket(httpServer);
+
+  httpServer.listen(PORT, () => {
+    console.log(`Server running in ${process.env.NODE_ENV} mode on port ${PORT}`);
+    console.log(`API available at http://localhost:${PORT}`);
+    console.log(`Health check: http://localhost:${PORT}/health`);
+    console.log(`WebSocket server initialized`);
+  });
+}).catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
 });
 
-// Handle unhandled promise rejections
 process.on('unhandledRejection', (err: Error) => {
   console.error('Unhandled Promise Rejection:', err.message);
-  server.close(() => {
+  httpServer.close(() => {
     process.exit(1);
   });
 });
 
-// Handle uncaught exceptions
 process.on('uncaughtException', (err: Error) => {
   console.error('Uncaught Exception:', err.message);
   process.exit(1);
 });
 
-export default server;
-
-
-
-
-
-
+export { io };
+export default httpServer;

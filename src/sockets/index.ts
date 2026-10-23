@@ -5,18 +5,14 @@ import User from '../models/User';
 import Message from '../models/Message';
 import Transaction from '../models/Transaction';
 import { translateText, calculateMessageCost } from '../services/translationService';
+import { sendSms, getTwilioPhoneNumber, isFakeVirtualNumber, normalizePhone } from '../services/twilioService';
 
 let io: SocketServer;
 
 export function initializeSocket(httpServer: HttpServer): SocketServer {
   io = new SocketServer(httpServer, {
     cors: {
-      origin: [
-        'http://localhost:3000',
-        'http://localhost:8081',
-        'http://localhost:19000',
-        'http://localhost:19006',
-      ],
+      origin: true,
       credentials: true,
     },
     pingTimeout: 60000,
@@ -104,13 +100,37 @@ export function initializeSocket(httpServer: HttpServer): SocketServer {
           await user.save();
         }
 
+        let fromNumber = user.activeNumber || userNumbers[0];
+        if (!fromNumber || isFakeVirtualNumber(fromNumber)) {
+          fromNumber = getTwilioPhoneNumber();
+          user.activeNumber = fromNumber;
+          if (!user.numbers?.includes(fromNumber)) {
+            user.numbers = [...(user.numbers || []), fromNumber];
+          }
+          await user.save();
+        }
+        fromNumber = normalizePhone(fromNumber);
+        const toNumber = normalizePhone(receiverNumber);
+
+        let twilioMessageSid: string | undefined;
+        try {
+          twilioMessageSid = await sendSms(toNumber, translatedMessage || message, fromNumber);
+        } catch (smsErr: any) {
+          socket.emit('error', { message: smsErr.message || 'Twilio SMS failed' });
+          return;
+        }
+
         const newMessage = await Message.create({
           senderId: user._id,
-          receiverNumber,
+          senderNumber: fromNumber,
+          receiverNumber: toNumber,
           message,
           translatedMessage,
           sourceLanguage,
           targetLanguage,
+          direction: 'outbound',
+          messageType: 'text',
+          twilioMessageSid,
         });
 
         const populatedMessage = await Message.findById(newMessage._id).populate('senderId', 'name email');
@@ -120,24 +140,11 @@ export function initializeSocket(httpServer: HttpServer): SocketServer {
           message: populatedMessage,
         });
 
-        io.to(`number:${receiverNumber}`).emit('receive_message', {
-          from: user.activeNumber || userNumbers[0],
+        io.to(`number:${toNumber}`).emit('receive_message', {
+          from: fromNumber,
           fromName: user.name,
           message: populatedMessage,
         });
-
-        if (translatedMessage) {
-          io.to(`number:${receiverNumber}`).emit('receive_message', {
-            from: user.activeNumber || userNumbers[0],
-            fromName: user.name,
-            message: {
-              ...populatedMessage?.toObject(),
-              translatedMessage: undefined,
-              message: translatedMessage,
-              isTranslation: true,
-            },
-          });
-        }
       } catch (error: any) {
         console.error('send_message error:', error);
         socket.emit('error', { message: error.message || 'Failed to send message' });

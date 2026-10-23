@@ -60,6 +60,9 @@ const sendTokenResponse = (user: IUser, statusCode: number, res: Response): void
         trialActive: user.trialActive,
         trialStartDate: user.trialStartDate,
         isPremium: user.isPremium,
+        isAdmin: !!(user as any).isAdmin,
+        policiesAccepted: !!(user as any).policiesAccepted,
+        policyVersionAccepted: (user as any).policyVersionAccepted,
       },
     },
   });
@@ -90,13 +93,10 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // Generate initial virtual number
-    const areaCode = Math.floor(Math.random() * 900) + 100;
-    const prefix = Math.floor(Math.random() * 900) + 100;
-    const lineNumber = Math.floor(Math.random() * 9000) + 1000;
-    const initialNumber = `+1 (${areaCode}) ${prefix}-${lineNumber}`;
+    // Assign real Twilio trial/trunk number (no fake virtual numbers)
+    const twilioNumber = process.env.TWILIO_PHONE_NUMBER?.trim();
+    const numbers = twilioNumber ? [twilioNumber] : [];
 
-    // Create user with trial + initial number
     const user = await User.create({
       name,
       email,
@@ -107,8 +107,8 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       trialStartDate: new Date(),
       trialActive: true,
       credits: 0,
-      numbers: [initialNumber],
-      activeNumber: initialNumber,
+      numbers,
+      activeNumber: twilioNumber || undefined,
     });
     sendOTPEmail(email, user.otp!, name).catch(err => 
       console.error('Failed to send OTP email:', err)
@@ -289,10 +289,14 @@ export const assignVoIPNumber = async (req: AuthRequest, res: Response): Promise
       return;
     }
 
-    const areaCode = Math.floor(Math.random() * 900) + 100;
-    const prefix = Math.floor(Math.random() * 900) + 100;
-    const lineNumber = Math.floor(Math.random() * 9000) + 1000;
-    const voipNumber = `+1 (${areaCode}) ${prefix}-${lineNumber}`;
+    const voipNumber = process.env.TWILIO_PHONE_NUMBER?.trim();
+    if (!voipNumber) {
+      res.status(500).json({
+        status: 'error',
+        message: 'TWILIO_PHONE_NUMBER is not configured',
+      });
+      return;
+    }
 
     user.numbers = [voipNumber];
     user.activeNumber = voipNumber;
@@ -300,7 +304,7 @@ export const assignVoIPNumber = async (req: AuthRequest, res: Response): Promise
 
     res.status(200).json({
       status: 'success',
-      message: 'VoIP number assigned successfully',
+      message: 'Twilio number assigned successfully',
       data: {
         numbers: user.numbers,
         activeNumber: user.activeNumber,
@@ -449,8 +453,8 @@ export const googleSignIn = async (req: Request, res: Response): Promise<void> =
         trialStartDate: new Date(),
         trialActive: true,
         credits: 0,
-        numbers: [],
-        activeNumber: undefined,
+        numbers: process.env.TWILIO_PHONE_NUMBER?.trim() ? [process.env.TWILIO_PHONE_NUMBER.trim()] : [],
+        activeNumber: process.env.TWILIO_PHONE_NUMBER?.trim() || undefined,
       });
       
       sendWelcomeEmail(user.email, user.name).catch(err => 
@@ -573,8 +577,8 @@ export const googleOAuthCallback = async (req: Request, res: Response): Promise<
         trialStartDate: new Date(),
         trialActive: true,
         credits: 0,
-        numbers: [],
-        activeNumber: undefined,
+        numbers: process.env.TWILIO_PHONE_NUMBER?.trim() ? [process.env.TWILIO_PHONE_NUMBER.trim()] : [],
+        activeNumber: process.env.TWILIO_PHONE_NUMBER?.trim() || undefined,
       });
 
       sendWelcomeEmail(user.email, user.name).catch(err =>
@@ -641,8 +645,8 @@ export const appleSignIn = async (req: Request, res: Response): Promise<void> =>
         trialStartDate: new Date(),
         trialActive: true,
         credits: 0,
-        numbers: [],
-        activeNumber: undefined,
+        numbers: process.env.TWILIO_PHONE_NUMBER?.trim() ? [process.env.TWILIO_PHONE_NUMBER.trim()] : [],
+        activeNumber: process.env.TWILIO_PHONE_NUMBER?.trim() || undefined,
       });
 
       sendWelcomeEmail(user.email, user.name).catch(err => 

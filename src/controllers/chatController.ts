@@ -4,31 +4,58 @@ import Message from '../models/Message';
 import User from '../models/User';
 import Transaction from '../models/Transaction';
 import { translateText, calculateMessageCost } from '../services/translationService';
+import {
+  sendSms,
+  getTwilioPhoneNumber,
+  isFakeVirtualNumber,
+  normalizePhone,
+} from '../services/twilioService';
+
+async function resolveSenderNumber(user: any): Promise<string> {
+  const trial = getTwilioPhoneNumber();
+  let from = user.activeNumber || user.numbers?.[0];
+
+  if (!from || isFakeVirtualNumber(from)) {
+    from = trial;
+    user.numbers = Array.from(new Set([...(user.numbers || []).filter((n: string) => !isFakeVirtualNumber(n)), trial]));
+    user.activeNumber = trial;
+    await user.save();
+  }
+
+  return normalizePhone(from);
+}
 
 export const getChats = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const user = req.user!;
-    const userNumbers = user.numbers;
+    const userNumbers = (user.numbers || []).map(normalizePhone);
+    if (user.activeNumber) userNumbers.push(normalizePhone(user.activeNumber));
+    const uniqueNumbers = Array.from(new Set(userNumbers.filter(Boolean)));
 
     const conversations = await Message.aggregate([
       {
         $match: {
           $or: [
             { senderId: user._id },
-            { receiverNumber: { $in: userNumbers } },
+            { receiverNumber: { $in: uniqueNumbers } },
+            { senderNumber: { $in: uniqueNumbers } },
           ],
         },
       },
-      {
-        $sort: { timestamp: -1 },
-      },
+      { $sort: { timestamp: -1 } },
       {
         $group: {
           _id: {
             $cond: [
               { $eq: ['$senderId', user._id] },
               '$receiverNumber',
-              '$senderId',
+              {
+                $cond: [
+                  { $in: ['$receiverNumber', uniqueNumbers] },
+                  '$senderNumber',
+                  '$receiverNumber',
+                ],
+              },
             ],
           },
           lastMessage: { $first: '$$ROOT' },
@@ -39,10 +66,11 @@ export const getChats = async (req: AuthRequest, res: Response): Promise<void> =
 
     const chats = await Promise.all(
       conversations.map(async (conv) => {
-        const otherNumber = conv._id;
+        const otherNumber = conv._id || conv.lastMessage?.receiverNumber;
+        if (!otherNumber) return null;
         const otherUser = await User.findOne({ numbers: otherNumber });
         return {
-          id: conv.lastMessage._id,
+          id: String(otherNumber),
           otherNumber,
           otherName: otherUser?.name || otherNumber,
           lastMessage: conv.lastMessage.message,
@@ -53,7 +81,7 @@ export const getChats = async (req: AuthRequest, res: Response): Promise<void> =
       }),
     );
 
-    res.status(200).json({ status: 'success', data: { chats } });
+    res.status(200).json({ status: 'success', data: { chats: chats.filter(Boolean) } });
   } catch (error: any) {
     res.status(500).json({ status: 'error', message: error.message });
   }
@@ -61,16 +89,20 @@ export const getChats = async (req: AuthRequest, res: Response): Promise<void> =
 
 export const getMessages = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
-    const { contactNumber } = req.params;
+    const contactNumber = normalizePhone(decodeURIComponent(req.params.contactNumber));
     const user = req.user!;
     const page = parseInt(req.query.page as string) || 1;
     const limit = parseInt(req.query.limit as string) || 50;
     const skip = (page - 1) * limit;
 
+    const userNumbers = (user.numbers || []).map(normalizePhone);
+    if (user.activeNumber) userNumbers.push(normalizePhone(user.activeNumber));
+
     const messages = await Message.find({
       $or: [
         { senderId: user._id, receiverNumber: contactNumber },
-        { receiverNumber: { $in: user.numbers }, senderId: contactNumber },
+        { senderNumber: contactNumber, receiverNumber: { $in: userNumbers } },
+        { receiverNumber: contactNumber, senderNumber: { $in: userNumbers } },
       ],
     })
       .sort({ timestamp: -1 })
@@ -81,7 +113,8 @@ export const getMessages = async (req: AuthRequest, res: Response): Promise<void
     const total = await Message.countDocuments({
       $or: [
         { senderId: user._id, receiverNumber: contactNumber },
-        { receiverNumber: { $in: user.numbers } },
+        { senderNumber: contactNumber, receiverNumber: { $in: userNumbers } },
+        { receiverNumber: contactNumber, senderNumber: { $in: userNumbers } },
       ],
     });
 
@@ -107,6 +140,9 @@ export const sendMessage = async (req: AuthRequest, res: Response): Promise<void
       return;
     }
 
+    const toNumber = normalizePhone(receiverNumber);
+    const fromNumber = await resolveSenderNumber(user);
+
     let translatedMessage: string | undefined;
     if (sourceLanguage && targetLanguage && sourceLanguage !== targetLanguage) {
       translatedMessage = await translateText(message, sourceLanguage, targetLanguage);
@@ -125,18 +161,35 @@ export const sendMessage = async (req: AuthRequest, res: Response): Promise<void
         amount: -cost,
         creditsBefore: user.credits + cost,
         creditsAfter: user.credits,
-        description: `Message to ${receiverNumber}`,
+        description: `Message to ${toNumber}`,
       });
       await user.save();
     }
 
+    // SMS body: send translated text when available so the recipient gets their language
+    const smsBody = translatedMessage || message;
+    let twilioMessageSid: string | undefined;
+    try {
+      twilioMessageSid = await sendSms(toNumber, smsBody, fromNumber);
+    } catch (smsError: any) {
+      res.status(502).json({
+        status: 'error',
+        message: smsError.message || 'Twilio SMS failed. On trial accounts, verify the destination number first.',
+      });
+      return;
+    }
+
     const newMessage = await Message.create({
       senderId: user._id,
-      receiverNumber,
+      senderNumber: fromNumber,
+      receiverNumber: toNumber,
       message,
       translatedMessage,
       sourceLanguage,
       targetLanguage,
+      direction: 'outbound',
+      messageType: 'text',
+      twilioMessageSid,
     });
 
     res.status(201).json({

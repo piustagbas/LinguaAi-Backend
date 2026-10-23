@@ -29,49 +29,73 @@ export async function transcribeAudio(
     throw new Error('Audio file not found');
   }
 
-  const langName = sourceLanguage;
+  const errors: string[] = [];
 
-  // ── 1. OpenAI Whisper API ───────────────────────────────────────────
-  if (process.env.OPENAI_API_KEY) {
+  // Prefer Groq first — free + reliable; OpenAI often hits quota (429)
+  // ── 1. Groq Cloud Whisper ─────────────────────────────────────────
+  if (process.env.GROQ_API_KEY) {
     try {
-      return await transcribeWithWhisper(audioPath);
-    } catch (err) {
-      console.error('OpenAI Whisper STT failed:', err);
+      const text = await transcribeWithGroq(audioPath);
+      if (text.trim()) {
+        console.log(`[STT] Groq OK (${text.length} chars): "${text.slice(0, 80)}..."`);
+        return text.trim();
+      }
+      errors.push('Groq returned empty text');
+    } catch (err: any) {
+      console.error('Groq STT failed:', err?.message || err);
+      errors.push(`Groq: ${err?.message || err}`);
     }
   }
 
-  // ── 2. Groq Cloud Whisper — FREE, no payment method ───────────────
-  if (process.env.GROQ_API_KEY) {
+  // ── 2. OpenAI Whisper API ───────────────────────────────────────────
+  if (process.env.OPENAI_API_KEY) {
     try {
-      return await transcribeWithGroq(audioPath);
-    } catch (err) {
-      console.error('Groq STT failed:', err);
+      const text = await transcribeWithWhisper(audioPath);
+      if (text.trim()) {
+        console.log(`[STT] OpenAI Whisper OK (${text.length} chars)`);
+        return text.trim();
+      }
+      errors.push('OpenAI Whisper returned empty text');
+    } catch (err: any) {
+      console.error('OpenAI Whisper STT failed:', err?.message || err);
+      errors.push(`OpenAI: ${err?.message || err}`);
     }
   }
 
   // ── 3. Hugging Face Inference API (Whisper) — FREE fallback ───────
   if (process.env.HF_API_TOKEN) {
     try {
-      return await transcribeWithHuggingFace(audioPath);
-    } catch (err) {
-      console.error('HuggingFace STT failed:', err);
+      const text = await transcribeWithHuggingFace(audioPath);
+      if (text.trim()) {
+        console.log(`[STT] HuggingFace OK (${text.length} chars)`);
+        return text.trim();
+      }
+      errors.push('HuggingFace returned empty text');
+    } catch (err: any) {
+      console.error('HuggingFace STT failed:', err?.message || err);
+      errors.push(`HuggingFace: ${err?.message || err}`);
     }
   }
 
   // ── 4. Google Cloud Speech-to-Text ──────────────────────────────────
   if (process.env.GOOGLE_TRANSLATE_API_KEY) {
     try {
-      return await transcribeWithGoogle(audioPath);
-    } catch (err) {
-      console.error('Google STT failed:', err);
+      const text = await transcribeWithGoogle(audioPath);
+      if (text.trim()) {
+        console.log(`[STT] Google OK (${text.length} chars)`);
+        return text.trim();
+      }
+      errors.push('Google STT returned empty text');
+    } catch (err: any) {
+      console.error('Google STT failed:', err?.message || err);
+      errors.push(`Google: ${err?.message || err}`);
     }
   }
 
-  // ── 4. Mock simulation ─────────────────────────────────────────────
-  console.warn(
-    '⚠️ No STT API key configured. Set GROQ_API_KEY (free, no payment) or GOOGLE_TRANSLATE_API_KEY or OPENAI_API_KEY for real transcription.',
+  // Never invent fake/random transcript text — fail clearly instead.
+  throw new Error(
+    `Speech-to-text failed for this recording. ${errors.slice(0, 2).join(' | ') || 'No STT provider configured.'}`,
   );
-  return mockTranscribe(langName);
 }
 
 // ── Groq Cloud Whisper (free, fast, no CC needed) ────────────────────
@@ -204,16 +228,3 @@ async function transcribeWithWhisper(audioPath: string): Promise<string> {
   return (data.text || '').trim();
 }
 
-// ── Mock fallback ────────────────────────────────────────────────────
-function mockTranscribe(sourceLanguage: string): string {
-  const MOCK: Record<string, string> = {
-    English: 'Hello, this is a recorded voice note. How are you doing today?',
-    Spanish: 'Hola, esto es una nota de voz de prueba. ¿Cómo estás hoy?',
-    French: 'Bonjour, ceci est un message vocal de test. Comment allez-vous ?',
-    German: 'Hallo, dies ist eine Test-Sprachnotiz. Wie geht es Ihnen heute?',
-  };
-  return (
-    MOCK[sourceLanguage] ||
-    `[Simulated] This is a simulated transcription from ${sourceLanguage}.`
-  );
-}

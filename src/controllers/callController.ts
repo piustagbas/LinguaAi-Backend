@@ -1,9 +1,34 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import Call from '../models/Call';
+import Message from '../models/Message';
+import User from '../models/User';
 import Transaction from '../models/Transaction';
-import { initiateCall, endCall, generateTwimlVoiceResponse, generateTwimlStream, generateTwimlGatherInput } from '../services/twilioService';
-import { translateText, calculateCallCostPerMinute } from '../services/translationService';
+import {
+  initiateCall,
+  endCall,
+  generateTwimlVoiceResponse,
+  generateTwimlStream,
+  getTwilioPhoneNumber,
+  isFakeVirtualNumber,
+  normalizePhone,
+} from '../services/twilioService';
+import { calculateCallCostPerMinute } from '../services/translationService';
+import { getIO } from '../sockets';
+
+async function resolveCallerNumber(user: any): Promise<string> {
+  const trial = getTwilioPhoneNumber();
+  let caller = user.activeNumber || user.numbers?.[0];
+
+  if (!caller || isFakeVirtualNumber(caller)) {
+    caller = trial;
+    user.numbers = Array.from(new Set([...(user.numbers || []).filter((n: string) => !isFakeVirtualNumber(n)), trial]));
+    user.activeNumber = trial;
+    await user.save();
+  }
+
+  return normalizePhone(caller);
+}
 
 export const initiateNewCall = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
@@ -15,28 +40,35 @@ export const initiateNewCall = async (req: AuthRequest, res: Response): Promise<
       return;
     }
 
-    const callerNumber = user.activeNumber || user.numbers[0];
-    if (!callerNumber) {
-      res.status(400).json({ status: 'error', message: 'No active number. Please add a number first.' });
-      return;
-    }
+    const callerNumber = await resolveCallerNumber(user);
+    const toNumber = normalizePhone(receiverNumber);
 
     const callRecord = await Call.create({
       userId: user._id,
       callerNumber,
-      receiverNumber,
+      receiverNumber: toNumber,
       sourceLanguage,
       targetLanguage,
       status: 'initiated',
     });
 
-    const callbackUrl = `${process.env.SERVER_URL}/api/calls/twilio-voice?callId=${callRecord._id}&sourceLang=${sourceLanguage}&targetLang=${targetLanguage}`;
-    const twilioSid = await initiateCall(callerNumber, receiverNumber, callbackUrl);
+    const callbackUrl =
+      `${process.env.SERVER_URL}/api/call/twilio-voice` +
+      `?callId=${callRecord._id}&sourceLang=${encodeURIComponent(sourceLanguage)}&targetLang=${encodeURIComponent(targetLanguage)}`;
 
-    if (twilioSid) {
+    try {
+      const twilioSid = await initiateCall(callerNumber, toNumber, callbackUrl);
       callRecord.twilioCallSid = twilioSid;
       callRecord.status = 'ringing';
       await callRecord.save();
+    } catch (twilioError: any) {
+      callRecord.status = 'failed';
+      await callRecord.save();
+      res.status(502).json({
+        status: 'error',
+        message: twilioError.message || 'Twilio failed to place the call. On trial accounts, verify the destination number in Twilio Console first.',
+      });
+      return;
     }
 
     res.status(200).json({
@@ -119,10 +151,14 @@ export const endActiveCall = async (req: AuthRequest, res: Response): Promise<vo
 export const twilioVoiceWebhook = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const { callId, sourceLang, targetLang } = req.query;
+    const lang = (targetLang as string) || (sourceLang as string) || 'en';
 
-    const wssUrl = `${process.env.WSS_URL || 'wss://localhost'}/media-stream?callId=${callId}&sourceLang=${sourceLang}&targetLang=${targetLang}`;
-    const twiml = generateTwimlStream(targetLang as string || 'en', wssUrl);
+    const wssBase = process.env.WSS_URL;
+    const wssUrl = wssBase && !wssBase.includes('localhost')
+      ? `${wssBase.replace(/\/$/, '')}/media-stream?callId=${callId}&sourceLang=${sourceLang}&targetLang=${targetLang}`
+      : undefined;
 
+    const twiml = generateTwimlStream(lang, wssUrl);
     res.type('text/xml').send(twiml);
   } catch (error: any) {
     console.error('Twilio voice webhook error:', error);
@@ -142,10 +178,11 @@ export const twilioStatusWebhook = async (req: AuthRequest, res: Response): Prom
 
     switch (CallStatus) {
       case 'ringing':
+        call.status = 'ringing';
         break;
       case 'in-progress':
         call.status = 'in-progress';
-        call.startedAt = new Date();
+        if (!call.startedAt) call.startedAt = new Date();
         break;
       case 'completed':
         call.status = 'completed';
@@ -167,5 +204,62 @@ export const twilioStatusWebhook = async (req: AuthRequest, res: Response): Prom
   } catch (error: any) {
     console.error('Status webhook error:', error);
     res.status(200).send('');
+  }
+};
+
+/** Inbound SMS from Twilio → store message for the user who owns the To number */
+export const twilioSmsWebhook = async (req: AuthRequest, res: Response): Promise<void> => {
+  try {
+    const from = normalizePhone(req.body.From || '');
+    const to = normalizePhone(req.body.To || '');
+    const body = (req.body.Body || '').trim();
+    const sid = req.body.MessageSid;
+
+    if (!from || !to || !body) {
+      res.type('text/xml').send('<Response></Response>');
+      return;
+    }
+
+    const owner = await User.findOne({
+      $or: [
+        { activeNumber: to },
+        { numbers: to },
+        { activeNumber: getTwilioPhoneNumber() },
+        { numbers: getTwilioPhoneNumber() },
+      ],
+    });
+
+    await Message.create({
+      senderId: undefined,
+      senderNumber: from,
+      receiverNumber: to,
+      message: body,
+      direction: 'inbound',
+      messageType: 'text',
+      twilioMessageSid: sid,
+    });
+
+    if (owner) {
+      try {
+        const io = getIO();
+        const payload = {
+          senderNumber: from,
+          receiverNumber: to,
+          message: body,
+          messageType: 'text',
+          direction: 'inbound',
+          timestamp: new Date().toISOString(),
+        };
+        io.to(`user:${owner._id}`).emit('receive_message', payload);
+        io.to(`number:${to}`).emit('receive_message', payload);
+      } catch (e) {
+        console.warn('Could not emit inbound SMS socket event');
+      }
+    }
+
+    res.type('text/xml').send('<Response></Response>');
+  } catch (error: any) {
+    console.error('Twilio SMS webhook error:', error);
+    res.type('text/xml').send('<Response></Response>');
   }
 };

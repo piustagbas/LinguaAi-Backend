@@ -1,7 +1,8 @@
 import mongoose, { Document, Schema } from 'mongoose';
 
 export interface IMessage extends Document {
-  senderId: mongoose.Types.ObjectId;
+  senderId?: mongoose.Types.ObjectId;
+  senderNumber?: string;
   receiverNumber: string;
   message: string;
   translatedMessage?: string;
@@ -10,6 +11,8 @@ export interface IMessage extends Document {
   messageType: 'text' | 'voice_note';
   audioUrl?: string;
   voiceDuration?: number;
+  twilioMessageSid?: string;
+  direction: 'outbound' | 'inbound';
   timestamp: Date;
 }
 
@@ -17,7 +20,9 @@ const messageSchema = new Schema<IMessage>({
   senderId: {
     type: Schema.Types.ObjectId,
     ref: 'User',
-    required: [true, 'Sender ID is required'],
+  },
+  senderNumber: {
+    type: String,
   },
   receiverNumber: {
     type: String,
@@ -47,6 +52,14 @@ const messageSchema = new Schema<IMessage>({
   voiceDuration: {
     type: Number,
   },
+  twilioMessageSid: {
+    type: String,
+  },
+  direction: {
+    type: String,
+    enum: ['outbound', 'inbound'],
+    default: 'outbound',
+  },
   timestamp: {
     type: Date,
     default: Date.now,
@@ -55,5 +68,6 @@ const messageSchema = new Schema<IMessage>({
 
 messageSchema.index({ senderId: 1, timestamp: -1 });
 messageSchema.index({ receiverNumber: 1, timestamp: -1 });
+messageSchema.index({ senderNumber: 1, timestamp: -1 });
 
 export default mongoose.model<IMessage>('Message', messageSchema);

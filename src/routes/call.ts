@@ -8,12 +8,14 @@ import {
   endActiveCall,
   twilioVoiceWebhook,
   twilioStatusWebhook,
+  twilioSmsWebhook,
 } from '../controllers/callController';
 
 const router = express.Router();
 
 router.post('/twilio-voice', twilioVoiceWebhook);
 router.post('/twilio-status', twilioStatusWebhook);
+router.post('/twilio-sms', twilioSmsWebhook);
 
 router.use(protect);
 

@@ -7,6 +7,7 @@ import { translateText } from '../services/translationService';
 import { generateTranslatedSpeech, VoiceType } from '../services/textToSpeechService';
 import { cloneVoice, generateAndSaveTTS } from '../services/cartesiaService';
 import { synthesizeSpeech as fishAudioSynthesize } from '../services/fishAudioClient';
+import { estimateProsodyFromSource } from '../services/prosodyService';
 import User from '../models/User';
 import Message from '../models/Message';
 import { getIO } from '../sockets';
@@ -95,6 +96,9 @@ export const uploadAndSendVoiceNote = async (req: AuthRequest, res: Response): P
       receiverId,
       sourceLanguage,
       voiceDuration,
+      transcript,
+      translatedText: clientTranslatedText,
+      translatedAudioUrl: clientTranslatedAudioUrl,
     } = req.body;
 
     if (!target_lang) {
@@ -110,47 +114,30 @@ export const uploadAndSendVoiceNote = async (req: AuthRequest, res: Response): P
     const audioPath = req.file.path;
     const provider = (voice_provider as string) || 'cartesia';
 
-    // Step 1: Transcribe English audio via Whisper
+    // Step 1: Prefer client-corrected transcript; otherwise STT
     const sourceLang = sourceLanguage || 'English';
-    const transcription = await transcribeAudio(audioPath, sourceLang);
+    const clientTranscript = typeof transcript === 'string' ? transcript.trim() : '';
+    const transcription = clientTranscript || (await transcribeAudio(audioPath, sourceLang));
 
-    // Step 2: Translate via GPT pipeline
-    const translatedText = await translateText(transcription, sourceLang, target_lang);
+    // Step 2: Prefer client-previewed translation (matches what user cloned/heard)
+    const clientTranslation =
+      typeof clientTranslatedText === 'string' ? clientTranslatedText.trim() : '';
+    const translatedText =
+      clientTranslation || (await translateText(transcription, sourceLang, target_lang));
 
-    // Step 3–4: Generate translated audio with the cloned / selected voice provider
-    let audioUrl = '';
-    try {
-      if (provider === 'elevenlabs' && voice_id) {
-        audioUrl = await generateTranslatedSpeech(
-          translatedText,
-          target_lang,
-          'Default',
-          'preset',
-          undefined,
-          voice_id,
-        );
-      } else if (provider === 'fishaudio' && voice_id) {
-        audioUrl = await fishAudioSynthesize(translatedText, voice_id);
-      } else if (voice_strategy === 'live_clone') {
-        try {
-          const cloneResult = await cloneVoice(audioPath, target_lang);
-          audioUrl = await generateAndSaveTTS(translatedText, target_lang, {
-            mode: 'id',
-            id: cloneResult.id,
-          });
-        } catch (liveCloneErr: any) {
-          console.warn('Cartesia live_clone unavailable, using ElevenLabs/default TTS:', liveCloneErr.message);
-          audioUrl = await generateTranslatedSpeech(translatedText, target_lang, 'Default', 'preset');
-        }
-      } else {
-        const resolvedVoiceId = voice_id || process.env.ELEVENLABS_VOICE_ID || 'default';
-        try {
-          audioUrl = await generateAndSaveTTS(translatedText, target_lang, {
-            mode: 'id',
-            id: resolvedVoiceId,
-          });
-        } catch (cartesiaErr: any) {
-          console.error('Cartesia TTS failed, falling back:', cartesiaErr.message);
+    // Step 3–4: Prefer already-generated cloned preview audio when provided
+    let audioUrl =
+      typeof clientTranslatedAudioUrl === 'string' ? clientTranslatedAudioUrl.trim() : '';
+
+    const durationSec =
+      voiceDuration != null && Number.isFinite(Number(voiceDuration))
+        ? Number(voiceDuration)
+        : undefined;
+    const prosody = estimateProsodyFromSource(transcription, durationSec);
+
+    if (!audioUrl) {
+      try {
+        if (provider === 'elevenlabs' && voice_id) {
           audioUrl = await generateTranslatedSpeech(
             translatedText,
             target_lang,
@@ -158,15 +145,74 @@ export const uploadAndSendVoiceNote = async (req: AuthRequest, res: Response): P
             'preset',
             undefined,
             voice_id,
+            prosody,
           );
+        } else if (provider === 'fishaudio' && voice_id) {
+          audioUrl = await fishAudioSynthesize(translatedText, voice_id);
+        } else if (voice_strategy === 'live_clone') {
+          try {
+            const cloneResult = await cloneVoice(audioPath, target_lang);
+            audioUrl = await generateAndSaveTTS(
+              translatedText,
+              target_lang,
+              {
+                mode: 'id',
+                id: cloneResult.id,
+              },
+              prosody,
+            );
+          } catch (liveCloneErr: any) {
+            console.warn('Cartesia live_clone unavailable, using ElevenLabs/default TTS:', liveCloneErr.message);
+            audioUrl = await generateTranslatedSpeech(
+              translatedText,
+              target_lang,
+              'Default',
+              'preset',
+              undefined,
+              undefined,
+              prosody,
+            );
+          }
+        } else {
+          const resolvedVoiceId = voice_id || process.env.ELEVENLABS_VOICE_ID || 'default';
+          try {
+            audioUrl = await generateAndSaveTTS(
+              translatedText,
+              target_lang,
+              {
+                mode: 'id',
+                id: resolvedVoiceId,
+              },
+              prosody,
+            );
+          } catch (cartesiaErr: any) {
+            console.error('Cartesia TTS failed, falling back:', cartesiaErr.message);
+            audioUrl = await generateTranslatedSpeech(
+              translatedText,
+              target_lang,
+              'Default',
+              'preset',
+              undefined,
+              voice_id,
+              prosody,
+            );
+          }
         }
-      }
-    } catch (ttsErr: any) {
-      console.error('TTS pipeline failed:', ttsErr.message);
-      try {
-        audioUrl = await generateTranslatedSpeech(translatedText, target_lang, 'Default', 'preset');
-      } catch (fallbackErr: any) {
-        console.error('Fallback TTS also failed:', fallbackErr.message);
+      } catch (ttsErr: any) {
+        console.error('TTS pipeline failed:', ttsErr.message);
+        try {
+          audioUrl = await generateTranslatedSpeech(
+            translatedText,
+            target_lang,
+            'Default',
+            'preset',
+            undefined,
+            undefined,
+            prosody,
+          );
+        } catch (fallbackErr: any) {
+          console.error('Fallback TTS also failed:', fallbackErr.message);
+        }
       }
     }
 

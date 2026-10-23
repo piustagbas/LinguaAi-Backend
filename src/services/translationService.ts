@@ -37,10 +37,34 @@ for (const [name, code] of Object.entries(LANGUAGE_CODES)) {
   CODE_TO_NAME[code] = name;
 }
 
+/** Short / alternate codes clients may send that aren't exact LANGUAGE_CODES values */
+const CODE_ALIASES: Record<string, string> = {
+  zh: 'zh-CN',
+  'zh-cn': 'zh-CN',
+  'zh-tw': 'zh-CN',
+  'zh-hans': 'zh-CN',
+  'zh-hant': 'zh-CN',
+  iw: 'he', // legacy Hebrew
+  nb: 'no',
+  nn: 'no',
+};
+
 export function getLanguageCode(language: string): string {
-  // Accept both full names ('Spanish') and ISO codes ('es')
-  if (LANGUAGE_CODES[language]) return LANGUAGE_CODES[language];
-  if (CODE_TO_NAME[language]) return language;
+  if (!language?.trim()) return 'en';
+  const raw = language.trim();
+  // Accept both full names ('Spanish') and ISO codes ('es' / 'zh-CN')
+  if (LANGUAGE_CODES[raw]) return LANGUAGE_CODES[raw];
+  if (CODE_TO_NAME[raw]) return raw;
+
+  const lower = raw.toLowerCase();
+  if (CODE_ALIASES[lower]) return CODE_ALIASES[lower];
+  if (CODE_TO_NAME[lower]) return lower;
+
+  // Prefix match: 'zh-CN' / 'zh' style when only base code known
+  const base = lower.split('-')[0];
+  if (CODE_ALIASES[base]) return CODE_ALIASES[base];
+  if (CODE_TO_NAME[base]) return base;
+
   return 'en';
 }
 

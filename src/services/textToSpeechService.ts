@@ -45,13 +45,28 @@ const CODE_TO_LANGUAGE: Record<string, string> = {};
 for (const [name, code] of Object.entries(LANGUAGE_CODES)) {
   CODE_TO_LANGUAGE[code] = name;
 }
+CODE_TO_LANGUAGE['zh'] = 'Chinese';
+CODE_TO_LANGUAGE['zh-cn'] = 'Chinese';
+CODE_TO_LANGUAGE['zh-tw'] = 'Chinese';
 
 function resolveLanguageName(lang: string): string {
+  if (!lang) return 'English';
   if (LANGUAGE_CODES[lang]) return lang;
-  return CODE_TO_LANGUAGE[lang] || 'English';
+  if (CODE_TO_LANGUAGE[lang]) return CODE_TO_LANGUAGE[lang];
+  const lower = lang.toLowerCase();
+  if (CODE_TO_LANGUAGE[lower]) return CODE_TO_LANGUAGE[lower];
+  if (lower.startsWith('zh')) return 'Chinese';
+  return CODE_TO_LANGUAGE[lower.split('-')[0]] || 'English';
 }
 
 export type VoiceType = 'preset' | 'custom';
+
+export type SpeechProsody = {
+  speed?: number;
+  volume?: number;
+  emotion?: string;
+  expressiveness?: number;
+};
 
 export async function generateTranslatedSpeech(
   text: string,
@@ -60,6 +75,7 @@ export async function generateTranslatedSpeech(
   voiceType?: VoiceType,
   customModelPath?: string,
   elevenLabsVoiceId?: string,
+  prosody?: SpeechProsody,
 ): Promise<string> {
   if (!fs.existsSync(TTS_DIR)) {
     fs.mkdirSync(TTS_DIR, { recursive: true });
@@ -73,7 +89,15 @@ export async function generateTranslatedSpeech(
   // ── Cloned / explicit ElevenLabs voice ID (highest priority) ────
   if (elevenLabsVoiceId && process.env.ELEVENLABS_API_KEY) {
     try {
-      return await ttsWithElevenLabs(text, langCode, filepath, filename, voiceStyle, elevenLabsVoiceId);
+      return await ttsWithElevenLabs(
+        text,
+        langCode,
+        filepath,
+        filename,
+        voiceStyle,
+        elevenLabsVoiceId,
+        prosody,
+      );
     } catch (err) {
       console.error('ElevenLabs TTS (with voice ID) failed:', err);
     }
@@ -86,7 +110,7 @@ export async function generateTranslatedSpeech(
   };
   if (voiceStyle && ELEVENLABS_PRESET_IDS[voiceStyle] && process.env.ELEVENLABS_API_KEY) {
     try {
-      return await ttsWithElevenLabs(text, langCode, filepath, filename, voiceStyle);
+      return await ttsWithElevenLabs(text, langCode, filepath, filename, voiceStyle, undefined, prosody);
     } catch (err) {
       console.error('ElevenLabs TTS failed, falling back:', err);
     }
@@ -161,6 +185,7 @@ async function ttsWithElevenLabs(
   filename: string,
   voiceStyle?: string,
   directVoiceId?: string,
+  prosody?: SpeechProsody,
 ): Promise<string> {
   // If a direct voice ID is provided, use it (for cloned/custom voices)
   let voiceId = directVoiceId;
@@ -178,6 +203,14 @@ async function ttsWithElevenLabs(
     voiceId = PRESET_IDS[voiceStyle || ''] || process.env.ELEVENLABS_VOICE_ID || '21m00Tcm4TlvDq8ikWAM';
   }
 
+  const expressiveness = Math.max(0.2, Math.min(0.95, prosody?.expressiveness ?? 0.5));
+  // Lower stability = more texture/variation; higher style = more mood
+  const stability = Math.max(0.15, Math.min(0.75, 0.72 - expressiveness * 0.4));
+  const style = Math.max(0, Math.min(1, expressiveness * 0.85));
+  const similarityBoost = Math.max(0.65, Math.min(0.95, 0.7 + (1 - expressiveness) * 0.15));
+  // ElevenLabs speed is typically 0.7–1.2 range on newer models
+  const speed = Math.max(0.7, Math.min(1.2, prosody?.speed ?? 1.0));
+
   const res = await fetch(
     `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`,
     {
@@ -190,13 +223,49 @@ async function ttsWithElevenLabs(
         text,
         // Multilingual model so cloned voices can speak translated text
         model_id: 'eleven_multilingual_v2',
-        voice_settings: { stability: 0.5, similarity_boost: 0.75 },
+        voice_settings: {
+          stability,
+          similarity_boost: similarityBoost,
+          style,
+          use_speaker_boost: true,
+        },
+        // Prefer matching original tempo when the API accepts it
+        ...(speed !== 1 ? { speed } : {}),
       }),
     },
   );
 
   if (!res.ok) {
     const errText = await res.text();
+    // Retry without speed if rejected
+    if (res.status === 400 && /speed/i.test(errText)) {
+      const retry = await fetch(
+        `https://api.elevenlabs.io/v1/text-to-speech/${voiceId}`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'xi-api-key': process.env.ELEVENLABS_API_KEY!,
+          },
+          body: JSON.stringify({
+            text,
+            model_id: 'eleven_multilingual_v2',
+            voice_settings: {
+              stability,
+              similarity_boost: similarityBoost,
+              style,
+              use_speaker_boost: true,
+            },
+          }),
+        },
+      );
+      if (!retry.ok) {
+        throw new Error(`ElevenLabs API error (${retry.status}): ${await retry.text()}`);
+      }
+      const arrayBuffer = await retry.arrayBuffer();
+      fs.writeFileSync(filepath, Buffer.from(arrayBuffer));
+      return `/uploads/tts/${filename}`;
+    }
     throw new Error(`ElevenLabs API error (${res.status}): ${errText}`);
   }
 

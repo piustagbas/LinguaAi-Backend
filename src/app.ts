@@ -1,9 +1,10 @@
+import './env';
 import express from 'express';
+import fs from 'fs';
 import path from 'path';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
-import dotenv from 'dotenv';
 import rateLimit from 'express-rate-limit';
 
 import authRoutes from './routes/auth';
@@ -20,13 +21,29 @@ import ttsRoutes from './routes/tts';
 import translateRoutes from './routes/translate';
 import sttRoutes from './routes/stt';
 import fishAudioRoutes from './routes/fishAudio';
+import legalRoutes from './routes/legal';
 import checkPremiumStatus from './middleware/checkPremiumStatus';
-
-dotenv.config();
 
 const app = express();
 
-app.use(helmet());
+// Required behind ngrok / reverse proxies so rate-limit & IPs work
+app.set('trust proxy', 1);
+
+app.use(
+  helmet({
+    contentSecurityPolicy: {
+      useDefaults: true,
+      directives: {
+        "default-src": ["'self'"],
+        "script-src": ["'self'", "'unsafe-inline'"],
+        "style-src": ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+        "font-src": ["'self'", 'https://fonts.gstatic.com', 'data:'],
+        "img-src": ["'self'", 'data:'],
+        "connect-src": ["'self'"],
+      },
+    },
+  }),
+);
 
 const allowedOrigins = [
   'http://localhost:3000',
@@ -52,13 +69,15 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'ngrok-skip-browser-warning', 'X-Dummy-User-Id'],
 }));
 
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 100,
   message: 'Too many requests from this IP, please try again later.',
+  validate: { xForwardedForHeader: false },
+  skip: (req) => req.path === '/health',
 });
 app.use(limiter);
 
@@ -69,6 +88,28 @@ if (process.env.NODE_ENV === 'development') {
   app.use(morgan('dev'));
 }
 
+const publicDir = path.join(__dirname, '../public');
+
+function sendGatewayPage(_req: express.Request, res: express.Response): void {
+  try {
+    const htmlPath = path.join(publicDir, 'index.html');
+    let html = fs.readFileSync(htmlPath, 'utf8');
+    const clientUrl = JSON.stringify(process.env.CLIENT_URL || '');
+    html = html.replace(
+      '</head>',
+      `<script>window.__LINGUA_CLIENT_URL__=${clientUrl};</script></head>`,
+    );
+    res.type('html').send(html);
+  } catch {
+    res.status(500).send('Gateway unavailable');
+  }
+}
+
+// Branded gateway (replaces raw API JSON when opening the public link).
+app.get('/', sendGatewayPage);
+app.get('/gateway', sendGatewayPage);
+app.use(express.static(publicDir));
+
 app.get('/health', (req, res) => {
   res.status(200).json({
     status: 'success',
@@ -78,6 +119,7 @@ app.get('/health', (req, res) => {
 });
 
 app.use('/api/auth', authRoutes);
+app.use('/api/legal', legalRoutes);
 
 // Public routes (before auth)
 app.use('/api/translate', translateRoutes);

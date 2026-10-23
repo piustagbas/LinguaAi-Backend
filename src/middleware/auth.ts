@@ -15,8 +15,8 @@ export const protect = async (req: AuthRequest, res: Response, next: NextFunctio
       token = req.headers.authorization.split(' ')[1];
     }
 
-    // Check for token in cookies
-    if (!token && req.cookies.token) {
+    // Check for token in cookies (cookie-parser may be absent)
+    if (!token && req.cookies?.token) {
       token = req.cookies.token;
     }
 
@@ -85,7 +85,7 @@ export const optionalAuth = async (req: AuthRequest, res: Response, next: NextFu
       token = req.headers.authorization.split(' ')[1];
     }
 
-    if (req.cookies.token) {
+    if (req.cookies?.token) {
       token = req.cookies.token;
     }
 

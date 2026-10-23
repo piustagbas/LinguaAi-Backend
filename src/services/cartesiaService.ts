@@ -18,10 +18,24 @@ const CARTESIA_LANG_MAP: Record<string, string> = {
   'no': 'no', ro: 'ro', sk: 'sk', th: 'th', uk: 'uk', vi: 'vi',
   bn: 'bn', ta: 'ta', te: 'te', gu: 'gu', kn: 'kn', ml: 'ml',
   mr: 'mr', pa: 'pa', tl: 'tl', bg: 'bg', hr: 'hr', ka: 'ka',
+  // Display names + regional variants → Cartesia ISO codes
+  English: 'en', Spanish: 'es', French: 'fr', German: 'de', Italian: 'it',
+  Portuguese: 'pt', Chinese: 'zh', Japanese: 'ja', Korean: 'ko', Arabic: 'ar',
+  Hindi: 'hi', Russian: 'ru', Dutch: 'nl', Swedish: 'sv', Norwegian: 'no',
+  Danish: 'da', Finnish: 'fi', Polish: 'pl', Turkish: 'tr', Greek: 'el',
+  Hebrew: 'he', Thai: 'th', Vietnamese: 'vi', Indonesian: 'id',
+  'zh-CN': 'zh', 'zh-TW': 'zh', 'zh-Hans': 'zh', 'zh-Hant': 'zh',
 };
 
 function resolveLangCode(language: string): string {
-  return CARTESIA_LANG_MAP[language] || language || 'en';
+  if (!language) return 'en';
+  if (CARTESIA_LANG_MAP[language]) return CARTESIA_LANG_MAP[language];
+  const lower = language.toLowerCase();
+  if (CARTESIA_LANG_MAP[lower]) return CARTESIA_LANG_MAP[lower];
+  // zh-CN / zh-tw → zh
+  if (lower.startsWith('zh')) return 'zh';
+  const base = lower.split('-')[0];
+  return CARTESIA_LANG_MAP[base] || base || 'en';
 }
 
 function getApiKey(): string {
@@ -138,16 +152,25 @@ export async function generateMultilingualTTS(
   text: string,
   targetLanguage: string,
   voiceConfig: { mode: 'id'; id: string },
+  prosody?: { speed?: number; volume?: number; emotion?: string },
 ): Promise<Buffer> {
   const langCode = resolveLangCode(targetLanguage);
+
+  const speed = clampNum(prosody?.speed ?? 1.0, 0.6, 1.5);
+  const volume = clampNum(prosody?.volume ?? 1.0, 0.5, 2.0);
+  const emotion = (prosody?.emotion || 'neutral').trim() || 'neutral';
 
   const body: any = {
     model_id: 'sonic-3.5',
     transcript: text,
     voice: voiceConfig,
     output_format: { container: 'mp3', sample_rate: 44100, bit_rate: 128000 },
-    speed: 'normal',
-    generation_config: { speed: 0.82, emotion: 'calm' },
+    // Match original note tempo / mood instead of forcing calm+slow
+    generation_config: {
+      speed,
+      volume,
+      emotion,
+    },
   };
 
   // Only send language param when it's not English (voices speak English naturally)
@@ -156,7 +179,9 @@ export async function generateMultilingualTTS(
   }
 
   const url = `${CARTESIA_API_BASE}/tts/bytes`;
-  console.log(`[Cartesia] TTS request to ${url}`);
+  console.log(
+    `[Cartesia] TTS request to ${url} lang=${langCode} speed=${speed} emotion=${emotion} volume=${volume}`,
+  );
 
   const res = await fetch(url, {
     method: 'POST',
@@ -173,15 +198,38 @@ export async function generateMultilingualTTS(
   const errText = await res.text();
   console.error(`[Cartesia] TTS failed (${res.status}): ${errText}`);
 
+  // Retry once without emotion if the provider rejects an emotion token
+  if (res.status === 400 && /emotion/i.test(errText)) {
+    const retryBody = {
+      ...body,
+      generation_config: { speed, volume },
+    };
+    const retry = await fetch(url, {
+      method: 'POST',
+      headers: getHeaders(),
+      body: JSON.stringify(retryBody),
+    });
+    if (retry.ok) {
+      const arrayBuffer = await retry.arrayBuffer();
+      return Buffer.from(arrayBuffer);
+    }
+  }
+
   throw new Error(`Cartesia TTS error (${res.status}): ${errText}`);
+}
+
+function clampNum(n: number, min: number, max: number): number {
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(max, n));
 }
 
 export async function generateAndSaveTTS(
   text: string,
   targetLanguage: string,
   voiceConfig: { mode: 'id'; id: string },
+  prosody?: { speed?: number; volume?: number; emotion?: string },
 ): Promise<string> {
-  const buffer = await generateMultilingualTTS(text, targetLanguage, voiceConfig);
+  const buffer = await generateMultilingualTTS(text, targetLanguage, voiceConfig, prosody);
 
   const filename = `cartesia_${Date.now()}_${Math.round(Math.random() * 10000)}.mp3`;
   const filepath = path.join(CARTESIA_TTS_DIR, filename);

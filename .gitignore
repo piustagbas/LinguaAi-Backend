@@ -32,6 +32,10 @@ node_modules/
 .env.development
 .env.local
 .env.*
+!.env.example
+
+# Local uploads are ephemeral on Render and must not be committed
+uploads/
 
 # OS generated files
 .DS_Store

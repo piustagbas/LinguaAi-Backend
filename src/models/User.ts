@@ -23,6 +23,10 @@ export interface IUser extends Document {
   appleId?: string;
   authProvider: 'local' | 'google' | 'apple';
   customVoiceModelPath?: string;
+  isAdmin?: boolean;
+  policiesAccepted?: boolean;
+  policyVersionAccepted?: string;
+  policiesAcceptedAt?: Date;
   createdAt: Date;
   updatedAt: Date;
   comparePassword(candidatePassword: string): Promise<boolean>;
@@ -120,6 +124,20 @@ const userSchema = new Schema<IUser>({
   customVoiceModelPath: {
     type: String,
     default: null,
+  },
+  isAdmin: {
+    type: Boolean,
+    default: false,
+  },
+  policiesAccepted: {
+    type: Boolean,
+    default: false,
+  },
+  policyVersionAccepted: {
+    type: String,
+  },
+  policiesAcceptedAt: {
+    type: Date,
   },
 }, {
   timestamps: true,

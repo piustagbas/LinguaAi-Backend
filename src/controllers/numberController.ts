@@ -5,6 +5,7 @@ import {
   purchaseNumber,
   getDefaultPhoneNumber,
   isOwnedNumber,
+  isTelnyxConfigured,
   normalizePhone,
 } from '../services/telnyxService';
 
@@ -16,6 +17,7 @@ const MAX_NUMBERS_PREMIUM = 3;
  * over from Twilio), falling back to the default Telnyx number.
  */
 async function migrateStaleNumbers(user: any): Promise<void> {
+  if (!isTelnyxConfigured()) return;
   const fallback = getDefaultPhoneNumber();
   const original: string[] = user.numbers || [];
   const kept: string[] = [];

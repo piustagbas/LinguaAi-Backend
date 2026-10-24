@@ -10,7 +10,7 @@ src/
 │   └── database.ts                 # MongoDB/Mongoose connection
 ├── controllers/
 │   ├── authController.ts           # Register, login, OTP, Google/Apple sign-in, password reset
-│   ├── callController.ts           # Initiate/end calls, Twilio webhooks, call history
+│   ├── callController.ts           # Initiate/end calls, Telnyx webhooks, call history
 │   ├── chatController.ts           # Get chats, messages, send messages
 │   ├── creditController.ts         # Get credits, transaction history, ad rewards
 │   ├── numberController.ts         # Add/switch/remove virtual numbers
@@ -38,7 +38,7 @@ src/
 ├── services/
 │   ├── paymentService.ts           # Stripe intents, Coinbase/BitPay charges
 │   ├── translationService.ts       # Google Translate, DeepL, fallback API
-│   └── twilioService.ts            # Purchase numbers, initiate/end calls, TwiML generation
+│   └── telnyxService.ts            # Search/buy numbers, SMS, Call Control (dial, speak, hangup)
 ├── sockets/
 │   └── index.ts                    # Socket.IO: send_message, typing, mark_read
 └── utils/
@@ -63,7 +63,7 @@ src/
 - `PUT /api/user/profile` — Update name/languages
 
 ### Numbers
-- `GET /api/numbers/available` — Search available Twilio numbers
+- `GET /api/numbers/available` — Search available Telnyx numbers
 - `GET /api/numbers/mine` — List my numbers
 - `POST /api/numbers/add` — Purchase & assign number
 - `POST /api/numbers/switch` — Switch active number
@@ -73,8 +73,8 @@ src/
 - `GET /api/call` — Call history (paginated)
 - `POST /api/call/initiate` — Initiate call (deducts credits)
 - `POST /api/call/:callId/end` — End call
-- `POST /api/call/twilio-voice` — Twilio Voice webhook (TwiML)
-- `POST /api/call/twilio-status` — Twilio status callback
+- `POST /api/call/telnyx-voice` — Telnyx Call Control webhook
+- `POST /api/call/telnyx-sms` — Telnyx inbound SMS webhook
 
 ### Chat
 - `GET /api/chat` — List conversations
@@ -96,6 +96,17 @@ src/
 - `POST /api/payments/crypto/confirm` — Confirm crypto payment
 - `POST /api/payments/stripe-webhook` — Stripe webhook
 
+### Burner Line (`src/burner`, Telnyx, mock JSON DB)
+Self-contained module; no MongoDB needed. Standalone: `npm run burner` → http://localhost:5050/burner/.
+Also mounted in the main app outside production (or when `BURNER_ENABLED=true`). Caller identified by `X-Burner-User-Id` header (mock auth).
+- `GET /api/burner/user/profile` — Active line, country, trial credits
+- `GET /api/burner/numbers/available` — Mock US / CA / UK inventory
+- `POST /api/burner/user/select-number` — `{ numberId }` or `{ country }`
+- `POST /api/burner/send-sms` — `{ to, text }`, 1 trial credit, 402 `TRIAL_EXHAUSTED` at 0
+- `POST /api/burner/call` — `{ to }`, 1 trial credit (needs `TELNYX_CONNECTION_ID`)
+- `GET /api/burner/chat/contacts`, `GET /api/burner/chat/:peerId`, `POST /api/burner/chat/send` — Free app-to-app chat
+- `POST /api/burner/user/upgrade`, `POST /api/burner/dev/reset` — Dev only
+
 ## Socket.IO Events
 
 - `send_message` — Client emits `{ receiverNumber, message, sourceLanguage?, targetLanguage? }`
@@ -114,8 +125,8 @@ src/
 - `checkPremiumFeature` middleware blocks if trial expired and not premium
 
 ### Auto-Mute / Voice Translation Pipeline
-- Call audio → Twilio Media Streams (WebSocket) → STT → Translation → TTS → Back into call
-- TwiML `generateTwimlStream()` sets up bidirectional audio streaming
+- Planned: call audio → Telnyx media streaming (WebSocket) → STT → Translation → TTS → back into call (no server handler yet)
+- Today calls answer with a Telnyx `speak` greeting (`telnyxVoiceWebhook`)
 - Speech recognition via `expo-speech-recognition` on the client side
 
 ### Credit System
@@ -141,9 +152,11 @@ EMAIL_PORT=587
 EMAIL_USER=your_email@gmail.com
 EMAIL_PASSWORD=your_app_password
 
-TWILIO_ACCOUNT_SID=your_twilio_sid
-TWILIO_AUTH_TOKEN=your_twilio_token
-TWILIO_PHONE_NUMBER=+1234567890
+TELNYX_API_KEY=KEY...
+TELNYX_PHONE_NUMBER=+1234567890
+TELNYX_MESSAGING_PROFILE_ID=your_messaging_profile_id
+TELNYX_CONNECTION_ID=your_call_control_app_id
+TELNYX_PUBLIC_KEY=optional_webhook_public_key
 
 GOOGLE_CLIENT_ID=your_google_client_id
 GOOGLE_CLIENT_ID_IOS=your_google_ios_client_id

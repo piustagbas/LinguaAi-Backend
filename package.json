@@ -6,6 +6,7 @@
     "start": "node dist/server.js",
     "dev": "nodemon src/server.ts",
     "build": "tsc",
+    "burner": "nodemon src/burner/standalone.ts",
     "test": "echo \"Error: no test specified\" && exit 1"
   },
   "keywords": [],
@@ -25,6 +26,7 @@
     "express": "^5.1.0",
     "express-rate-limit": "^8.1.0",
     "express-validator": "^7.2.1",
+    "form-data": "^4.0.6",
     "google-auth-library": "^10.6.2",
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
@@ -33,7 +35,7 @@
     "multer": "^2.0.2",
     "nodemailer": "^7.0.9",
     "socket.io": "^4.8.1",
-    "twilio": "^5.10.2"
+    "telnyx": "^7.28.0"
   },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",

@@ -11,7 +11,7 @@ export interface IMessage extends Document {
   messageType: 'text' | 'voice_note';
   audioUrl?: string;
   voiceDuration?: number;
-  twilioMessageSid?: string;
+  providerMessageId?: string;
   direction: 'outbound' | 'inbound';
   timestamp: Date;
 }
@@ -52,7 +52,7 @@ const messageSchema = new Schema<IMessage>({
   voiceDuration: {
     type: Number,
   },
-  twilioMessageSid: {
+  providerMessageId: {
     type: String,
   },
   direction: {

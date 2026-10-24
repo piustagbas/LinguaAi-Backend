@@ -37,6 +37,9 @@ node_modules/
 # Local uploads are ephemeral on Render and must not be committed
 uploads/
 
+# Burner Line mock database
+data/
+
 # OS generated files
 .DS_Store
 .DS_Store?

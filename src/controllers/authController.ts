@@ -93,9 +93,9 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       return;
     }
 
-    // Assign real Twilio trial/trunk number (no fake virtual numbers)
-    const twilioNumber = process.env.TWILIO_PHONE_NUMBER?.trim();
-    const numbers = twilioNumber ? [twilioNumber] : [];
+    // Assign the default Telnyx number (no fake virtual numbers)
+    const defaultNumber = process.env.TELNYX_PHONE_NUMBER?.trim();
+    const numbers = defaultNumber ? [defaultNumber] : [];
 
     const user = await User.create({
       name,
@@ -108,7 +108,7 @@ export const register = async (req: Request, res: Response): Promise<void> => {
       trialActive: true,
       credits: 0,
       numbers,
-      activeNumber: twilioNumber || undefined,
+      activeNumber: defaultNumber || undefined,
     });
     sendOTPEmail(email, user.otp!, name).catch(err => 
       console.error('Failed to send OTP email:', err)
@@ -289,11 +289,11 @@ export const assignVoIPNumber = async (req: AuthRequest, res: Response): Promise
       return;
     }
 
-    const voipNumber = process.env.TWILIO_PHONE_NUMBER?.trim();
+    const voipNumber = process.env.TELNYX_PHONE_NUMBER?.trim();
     if (!voipNumber) {
       res.status(500).json({
         status: 'error',
-        message: 'TWILIO_PHONE_NUMBER is not configured',
+        message: 'TELNYX_PHONE_NUMBER is not configured',
       });
       return;
     }
@@ -304,7 +304,7 @@ export const assignVoIPNumber = async (req: AuthRequest, res: Response): Promise
 
     res.status(200).json({
       status: 'success',
-      message: 'Twilio number assigned successfully',
+      message: 'Number assigned successfully',
       data: {
         numbers: user.numbers,
         activeNumber: user.activeNumber,
@@ -453,8 +453,8 @@ export const googleSignIn = async (req: Request, res: Response): Promise<void> =
         trialStartDate: new Date(),
         trialActive: true,
         credits: 0,
-        numbers: process.env.TWILIO_PHONE_NUMBER?.trim() ? [process.env.TWILIO_PHONE_NUMBER.trim()] : [],
-        activeNumber: process.env.TWILIO_PHONE_NUMBER?.trim() || undefined,
+        numbers: process.env.TELNYX_PHONE_NUMBER?.trim() ? [process.env.TELNYX_PHONE_NUMBER.trim()] : [],
+        activeNumber: process.env.TELNYX_PHONE_NUMBER?.trim() || undefined,
       });
       
       sendWelcomeEmail(user.email, user.name).catch(err => 
@@ -577,8 +577,8 @@ export const googleOAuthCallback = async (req: Request, res: Response): Promise<
         trialStartDate: new Date(),
         trialActive: true,
         credits: 0,
-        numbers: process.env.TWILIO_PHONE_NUMBER?.trim() ? [process.env.TWILIO_PHONE_NUMBER.trim()] : [],
-        activeNumber: process.env.TWILIO_PHONE_NUMBER?.trim() || undefined,
+        numbers: process.env.TELNYX_PHONE_NUMBER?.trim() ? [process.env.TELNYX_PHONE_NUMBER.trim()] : [],
+        activeNumber: process.env.TELNYX_PHONE_NUMBER?.trim() || undefined,
       });
 
       sendWelcomeEmail(user.email, user.name).catch(err =>
@@ -645,8 +645,8 @@ export const appleSignIn = async (req: Request, res: Response): Promise<void> =>
         trialStartDate: new Date(),
         trialActive: true,
         credits: 0,
-        numbers: process.env.TWILIO_PHONE_NUMBER?.trim() ? [process.env.TWILIO_PHONE_NUMBER.trim()] : [],
-        activeNumber: process.env.TWILIO_PHONE_NUMBER?.trim() || undefined,
+        numbers: process.env.TELNYX_PHONE_NUMBER?.trim() ? [process.env.TELNYX_PHONE_NUMBER.trim()] : [],
+        activeNumber: process.env.TELNYX_PHONE_NUMBER?.trim() || undefined,
       });
 
       sendWelcomeEmail(user.email, user.name).catch(err => 

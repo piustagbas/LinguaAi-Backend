@@ -7,7 +7,7 @@ if (!process.env.SERVER_URL && process.env.RENDER_EXTERNAL_URL) {
   process.env.SERVER_URL = process.env.RENDER_EXTERNAL_URL;
 }
 
-// Twilio media streams need a public wss URL derived from the https server URL.
+// Real-time media streams need a public wss URL derived from the https server URL.
 if (!process.env.WSS_URL && process.env.SERVER_URL) {
   process.env.WSS_URL = process.env.SERVER_URL.replace(/^http/, 'ws');
 }

@@ -6,16 +6,14 @@ import {
   initiateNewCall,
   getCallHistory,
   endActiveCall,
-  twilioVoiceWebhook,
-  twilioStatusWebhook,
-  twilioSmsWebhook,
+  telnyxVoiceWebhook,
+  telnyxSmsWebhook,
 } from '../controllers/callController';
 
 const router = express.Router();
 
-router.post('/twilio-voice', twilioVoiceWebhook);
-router.post('/twilio-status', twilioStatusWebhook);
-router.post('/twilio-sms', twilioSmsWebhook);
+router.post('/telnyx-voice', telnyxVoiceWebhook);
+router.post('/telnyx-sms', telnyxSmsWebhook);
 
 router.use(protect);
 

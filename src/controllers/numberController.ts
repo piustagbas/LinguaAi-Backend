@@ -3,32 +3,32 @@ import { AuthRequest } from '../middleware/auth';
 import {
   searchAvailableNumbers,
   purchaseNumber,
-  getTwilioPhoneNumber,
-  isFakeVirtualNumber,
+  getDefaultPhoneNumber,
+  isOwnedNumber,
   normalizePhone,
-} from '../services/twilioService';
+} from '../services/telnyxService';
 
 const MAX_NUMBERS_FREE = 1;
 const MAX_NUMBERS_PREMIUM = 3;
 
-async function migrateFakeNumbers(user: any): Promise<void> {
-  const trial = getTwilioPhoneNumber();
-  const cleaned = (user.numbers || []).filter((n: string) => !isFakeVirtualNumber(n));
-  const hadFake = (user.numbers || []).some((n: string) => isFakeVirtualNumber(n));
-  const missingTrial = !cleaned.map(normalizePhone).includes(normalizePhone(trial));
+/**
+ * Drops fake signup numbers and numbers not on the Telnyx account (e.g. left
+ * over from Twilio), falling back to the default Telnyx number.
+ */
+async function migrateStaleNumbers(user: any): Promise<void> {
+  const fallback = getDefaultPhoneNumber();
+  const original: string[] = user.numbers || [];
+  const kept: string[] = [];
+  for (const n of original) if (await isOwnedNumber(n)) kept.push(normalizePhone(n));
 
-  if (hadFake || cleaned.length === 0 || (missingTrial && cleaned.length === 0)) {
-    user.numbers = cleaned.length ? cleaned : [trial];
-    if (!user.numbers.includes(trial) && cleaned.length === 0) {
-      user.numbers = [trial];
-    }
-    if (!user.activeNumber || isFakeVirtualNumber(user.activeNumber)) {
-      user.activeNumber = user.numbers[0] || trial;
-    }
-    await user.save();
-  } else if (!user.activeNumber || isFakeVirtualNumber(user.activeNumber)) {
-    user.activeNumber = cleaned[0] || trial;
-    if (!user.numbers?.length) user.numbers = [trial];
+  const numbers = kept.length ? Array.from(new Set(kept)) : [fallback];
+  const active = user.activeNumber && numbers.includes(normalizePhone(user.activeNumber))
+    ? normalizePhone(user.activeNumber)
+    : numbers[0];
+
+  if (numbers.join() !== original.join() || active !== user.activeNumber) {
+    user.numbers = numbers;
+    user.activeNumber = active;
     await user.save();
   }
 }
@@ -53,7 +53,7 @@ export const addNumber = async (req: AuthRequest, res: Response): Promise<void> 
       return;
     }
 
-    await migrateFakeNumbers(user);
+    await migrateStaleNumbers(user);
 
     const maxNumbers = user.isPremium ? MAX_NUMBERS_PREMIUM : MAX_NUMBERS_FREE;
     const normalized = normalizePhone(phoneNumber);
@@ -69,7 +69,9 @@ export const addNumber = async (req: AuthRequest, res: Response): Promise<void> 
       return;
     }
 
-    if (user.numbers.length >= maxNumbers) {
+    const defaultNumber = normalizePhone(getDefaultPhoneNumber());
+    const ownNumbers = user.numbers.filter((n) => normalizePhone(n) !== defaultNumber);
+    if (ownNumbers.length >= maxNumbers) {
       res.status(403).json({
         status: 'error',
         message: user.isPremium
@@ -81,10 +83,9 @@ export const addNumber = async (req: AuthRequest, res: Response): Promise<void> 
 
     const purchased = await purchaseNumber(phoneNumber);
     const assigned = normalizePhone(purchased.phoneNumber);
-    user.numbers.push(assigned);
-    if (!user.activeNumber || isFakeVirtualNumber(user.activeNumber)) {
-      user.activeNumber = assigned;
-    }
+    // The shared default number is only a placeholder, so a picked number replaces it.
+    user.numbers = [...ownNumbers, assigned];
+    user.activeNumber = assigned;
     await user.save();
 
     res.status(200).json({
@@ -162,15 +163,7 @@ export const removeNumber = async (req: AuthRequest, res: Response): Promise<voi
 export const getMyNumbers = async (req: AuthRequest, res: Response): Promise<void> => {
   try {
     const user = req.user!;
-    await migrateFakeNumbers(user);
-
-    // Ensure trial number is available for testing if user has none
-    if (!user.numbers?.length) {
-      const trial = getTwilioPhoneNumber();
-      user.numbers = [trial];
-      user.activeNumber = trial;
-      await user.save();
-    }
+    await migrateStaleNumbers(user);
 
     res.status(200).json({
       status: 'success',

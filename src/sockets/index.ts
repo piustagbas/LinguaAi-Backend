@@ -5,7 +5,8 @@ import User from '../models/User';
 import Message from '../models/Message';
 import Transaction from '../models/Transaction';
 import { translateText, calculateMessageCost } from '../services/translationService';
-import { sendSms, getTwilioPhoneNumber, isFakeVirtualNumber, normalizePhone } from '../services/twilioService';
+import { sendSms, normalizePhone } from '../services/telnyxService';
+import { resolveSenderNumber } from '../controllers/chatController';
 
 let io: SocketServer;
 
@@ -100,23 +101,14 @@ export function initializeSocket(httpServer: HttpServer): SocketServer {
           await user.save();
         }
 
-        let fromNumber = user.activeNumber || userNumbers[0];
-        if (!fromNumber || isFakeVirtualNumber(fromNumber)) {
-          fromNumber = getTwilioPhoneNumber();
-          user.activeNumber = fromNumber;
-          if (!user.numbers?.includes(fromNumber)) {
-            user.numbers = [...(user.numbers || []), fromNumber];
-          }
-          await user.save();
-        }
-        fromNumber = normalizePhone(fromNumber);
+        const fromNumber = await resolveSenderNumber(user);
         const toNumber = normalizePhone(receiverNumber);
 
-        let twilioMessageSid: string | undefined;
+        let providerMessageId: string | undefined;
         try {
-          twilioMessageSid = await sendSms(toNumber, translatedMessage || message, fromNumber);
+          providerMessageId = await sendSms(toNumber, translatedMessage || message, fromNumber);
         } catch (smsErr: any) {
-          socket.emit('error', { message: smsErr.message || 'Twilio SMS failed' });
+          socket.emit('error', { message: smsErr.message || 'Telnyx SMS failed' });
           return;
         }
 
@@ -130,7 +122,7 @@ export function initializeSocket(httpServer: HttpServer): SocketServer {
           targetLanguage,
           direction: 'outbound',
           messageType: 'text',
-          twilioMessageSid,
+          providerMessageId,
         });
 
         const populatedMessage = await Message.findById(newMessage._id).populate('senderId', 'name email');

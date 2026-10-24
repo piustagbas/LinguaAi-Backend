@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en" class="h-full">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Burner Line · Second Number Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'system-ui', 'sans-serif'] },
+          colors: { ink: { 950: '#07080d', 900: '#0d0f17', 800: '#151824', 700: '#1f2333' } },
+        },
+      },
+    };
+  </script>
+  <style>
+    .glass { background: linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.02)); border: 1px solid rgba(255,255,255,0.08); }
+    .glow { box-shadow: 0 0 0 1px rgba(139,92,246,0.5), 0 10px 40px -10px rgba(139,92,246,0.55); }
+    .bar-fill { transition: width 600ms cubic-bezier(.2,.8,.2,1), background-color 300ms; }
+  </style>
+</head>
+<body class="h-full bg-ink-950 font-sans text-slate-200 antialiased">
+  <!-- Ambient background -->
+  <div class="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
+    <div class="absolute -top-40 left-1/4 h-96 w-96 rounded-full bg-violet-600/20 blur-3xl"></div>
+    <div class="absolute top-1/3 -right-20 h-96 w-96 rounded-full bg-cyan-500/10 blur-3xl"></div>
+  </div>
+
+  <!-- ============================ Header ============================ -->
+  <header class="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-4 px-5 py-6">
+    <div class="flex items-center gap-3">
+      <div class="grid h-10 w-10 place-items-center rounded-xl bg-gradient-to-br from-violet-500 to-cyan-400 text-lg font-black text-white">B</div>
+      <div>
+        <h1 class="text-lg font-bold text-white">Burner Line</h1>
+        <p class="text-xs text-slate-400">Second numbers in the US, Canada &amp; UK</p>
+      </div>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <span id="modeBadge" class="rounded-full px-3 py-1 text-xs font-semibold">…</span>
+      <label class="flex items-center gap-2 rounded-xl glass px-3 py-1.5 text-xs text-slate-400">
+        Viewing as
+        <select id="userSelect" class="bg-transparent text-sm font-semibold text-white outline-none">
+          <option value="demo-user" class="bg-ink-900">Alex (You)</option>
+          <option value="friend-user" class="bg-ink-900">Sam (Friend)</option>
+        </select>
+      </label>
+      <button id="resetBtn" class="rounded-xl glass px-3 py-2 text-xs font-medium text-slate-300 hover:text-white">Reset demo</button>
+    </div>
+  </header>
+
+  <main class="mx-auto grid max-w-6xl gap-5 px-5 pb-16 lg:grid-cols-5">
+    <!-- ======================= Left column ======================= -->
+    <section class="space-y-5 lg:col-span-2">
+      <!-- Active Number Display -->
+      <div class="rounded-2xl glass glow p-6">
+        <p class="text-xs font-semibold uppercase tracking-widest text-violet-300">Active line</p>
+        <div class="mt-4 flex items-center gap-4">
+          <span id="activeFlag" class="text-5xl leading-none">🏳️</span>
+          <div class="min-w-0">
+            <p id="activeNumber" class="truncate text-2xl font-extrabold tracking-tight text-white">Loading…</p>
+            <p id="activeMeta" class="text-sm text-slate-400">&nbsp;</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- Free Trial Counter -->
+      <div class="rounded-2xl glass p-6">
+        <div class="flex items-baseline justify-between">
+          <p class="text-xs font-semibold uppercase tracking-widest text-slate-400">Free trial</p>
+          <p id="creditLabel" class="text-sm font-bold text-white">–/– Credits Left</p>
+        </div>
+        <div class="mt-3 h-3 w-full overflow-hidden rounded-full bg-ink-700">
+          <div id="creditBar" class="bar-fill h-full w-0 rounded-full bg-emerald-400"></div>
+        </div>
+        <p id="creditHint" class="mt-3 text-xs text-slate-400">Each real SMS or call uses 1 credit. App-to-app chat is always free.</p>
+        <button id="upgradeCta" class="mt-4 hidden w-full rounded-xl bg-gradient-to-r from-amber-400 to-pink-500 py-2.5 text-sm font-bold text-ink-950 hover:opacity-90">
+          Upgrade to Premium
+        </button>
+      </div>
+
+      <!-- Recent activity -->
+      <div class="rounded-2xl glass p-6">
+        <p class="text-xs font-semibold uppercase tracking-widest text-slate-400">Recent activity</p>
+        <ul id="activityList" class="mt-3 space-y-2 text-sm"></ul>
+      </div>
+    </section>
+
+    <!-- ======================= Right column ====================== -->
+    <section class="space-y-5 lg:col-span-3">
+      <!-- Country Switcher Grid -->
+      <div class="rounded-2xl glass p-6">
+        <div class="flex items-center justify-between">
+          <p class="text-xs font-semibold uppercase tracking-widest text-slate-400">Switch country</p>
+          <p class="text-xs text-slate-500">Tap a country to hop lines instantly</p>
+        </div>
+        <div id="countryGrid" class="mt-4 grid gap-3 sm:grid-cols-3"></div>
+      </div>
+
+      <!-- Message Portal -->
+      <div class="rounded-2xl glass p-6">
+        <div class="flex gap-1 rounded-xl bg-ink-800 p-1 text-sm font-semibold">
+          <button data-tab="phone" class="tab flex-1 rounded-lg py-2">📱 Real phone</button>
+          <button data-tab="app" class="tab flex-1 rounded-lg py-2">💬 App chat <span class="ml-1 rounded bg-emerald-500/20 px-1.5 text-[10px] text-emerald-300">FREE</span></button>
+        </div>
+
+        <!-- Real phone (Telnyx) -->
+        <form id="phonePanel" class="relative mt-5 space-y-4" autocomplete="off">
+          <div>
+            <label for="toInput" class="text-xs font-medium text-slate-400">Destination number (international format)</label>
+            <input id="toInput" type="tel" placeholder="+14155550123" required
+              class="mt-1 w-full rounded-xl border border-white/10 bg-ink-800 px-4 py-3 text-white placeholder-slate-600 outline-none focus:border-violet-500" />
+          </div>
+          <div>
+            <div class="flex justify-between text-xs text-slate-400">
+              <label for="smsInput" class="font-medium">Message</label>
+              <span id="charCount">0 / 1600</span>
+            </div>
+            <textarea id="smsInput" rows="4" maxlength="1600" placeholder="Type your text…"
+              class="mt-1 w-full resize-none rounded-xl border border-white/10 bg-ink-800 px-4 py-3 text-white placeholder-slate-600 outline-none focus:border-violet-500"></textarea>
+          </div>
+          <div class="flex flex-wrap items-center gap-3">
+            <button id="sendBtn" type="submit" class="flex-1 rounded-xl bg-violet-600 px-5 py-3 font-bold text-white hover:bg-violet-500 disabled:cursor-not-allowed disabled:opacity-40">
+              Send SMS · 1 credit
+            </button>
+            <button id="callBtn" type="button" class="rounded-xl border border-white/10 bg-ink-800 px-5 py-3 font-bold text-white hover:bg-ink-700 disabled:cursor-not-allowed disabled:opacity-40">
+              📞 Call · 1 credit
+            </button>
+          </div>
+          <p id="fromHint" class="text-xs text-slate-500"></p>
+
+          <!-- Paywall overlay, shown when trial credits hit 0 -->
+          <div id="paywall" class="absolute inset-0 hidden flex-col items-center justify-center rounded-xl bg-ink-950/90 p-6 text-center backdrop-blur">
+            <p class="text-3xl">🔒</p>
+            <p class="mt-2 text-lg font-bold text-white">Free trial used up</p>
+            <p class="mt-1 max-w-sm text-sm text-slate-400">Real calls and texts need Premium. You can still message other app users for free.</p>
+            <div class="mt-4 flex gap-2">
+              <button type="button" data-action="upgrade" class="rounded-xl bg-gradient-to-r from-amber-400 to-pink-500 px-4 py-2 text-sm font-bold text-ink-950">Go Premium</button>
+              <button type="button" data-action="free-chat" class="rounded-xl border border-white/10 px-4 py-2 text-sm font-semibold text-white">Use free chat</button>
+            </div>
+          </div>
+        </form>
+
+        <!-- App-to-app chat (free, internet only) -->
+        <div id="appPanel" class="mt-5 hidden">
+          <div class="flex items-center gap-2">
+            <select id="contactSelect" class="flex-1 rounded-xl border border-white/10 bg-ink-800 px-3 py-2.5 text-sm text-white outline-none"></select>
+            <button id="chatRefresh" class="rounded-xl border border-white/10 px-3 py-2.5 text-sm" title="Refresh">↻</button>
+          </div>
+          <div id="chatLog" class="mt-3 h-64 space-y-2 overflow-y-auto rounded-xl bg-ink-800 p-3 text-sm"></div>
+          <form id="chatForm" class="mt-3 flex gap-2" autocomplete="off">
+            <input id="chatInput" placeholder="Message over the internet, no credits used" maxlength="4000"
+              class="flex-1 rounded-xl border border-white/10 bg-ink-800 px-4 py-3 text-white placeholder-slate-600 outline-none focus:border-emerald-500" />
+            <button class="rounded-xl bg-emerald-500 px-5 font-bold text-ink-950 hover:bg-emerald-400">Send</button>
+          </form>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Upgrade modal -->
+  <div id="upgradeModal" class="fixed inset-0 z-40 hidden place-items-center bg-black/70 p-5 backdrop-blur-sm">
+    <div class="w-full max-w-md rounded-2xl glass bg-ink-900 p-7">
+      <p class="text-xs font-semibold uppercase tracking-widest text-amber-300">Premium</p>
+      <h2 class="mt-2 text-2xl font-extrabold text-white">Unlimited real calls &amp; texts</h2>
+      <ul class="mt-4 space-y-2 text-sm text-slate-300">
+        <li>✓ Unlimited SMS and calls from your virtual numbers</li>
+        <li>✓ Switch between US, Canada and UK lines any time</li>
+        <li>✓ Free app-to-app chat (included on every plan)</li>
+      </ul>
+      <div class="mt-6 flex gap-2">
+        <button id="confirmUpgrade" class="flex-1 rounded-xl bg-gradient-to-r from-amber-400 to-pink-500 py-3 font-bold text-ink-950">Upgrade (demo)</button>
+        <button id="closeModal" class="rounded-xl border border-white/10 px-4 font-semibold">Not now</button>
+      </div>
+      <p class="mt-3 text-center text-[11px] text-slate-500">Demo only, no payment is taken.</p>
+    </div>
+  </div>
+
+  <!-- Toasts -->
+  <div id="toasts" class="fixed bottom-5 right-5 z-50 space-y-2"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

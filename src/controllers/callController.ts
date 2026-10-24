@@ -1,4 +1,4 @@
-import { Response } from 'express';
+import { Request, Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import Call from '../models/Call';
 import Message from '../models/Message';
@@ -7,23 +7,34 @@ import Transaction from '../models/Transaction';
 import {
   initiateCall,
   endCall,
-  generateTwimlVoiceResponse,
-  generateTwimlStream,
-  getTwilioPhoneNumber,
-  isFakeVirtualNumber,
+  answerCall,
+  speak,
+  decodeClientState,
+  getDefaultPhoneNumber,
+  isOwnedNumber,
   normalizePhone,
-} from '../services/twilioService';
+  verifyWebhook,
+} from '../services/telnyxService';
 import { calculateCallCostPerMinute } from '../services/translationService';
 import { getIO } from '../sockets';
 
+interface CallClientState {
+  callId?: string;
+  sourceLang?: string;
+  targetLang?: string;
+  inbound?: boolean;
+}
+
 async function resolveCallerNumber(user: any): Promise<string> {
-  const trial = getTwilioPhoneNumber();
+  const fallback = getDefaultPhoneNumber();
   let caller = user.activeNumber || user.numbers?.[0];
 
-  if (!caller || isFakeVirtualNumber(caller)) {
-    caller = trial;
-    user.numbers = Array.from(new Set([...(user.numbers || []).filter((n: string) => !isFakeVirtualNumber(n)), trial]));
-    user.activeNumber = trial;
+  if (!(await isOwnedNumber(caller))) {
+    caller = fallback;
+    const kept = [];
+    for (const n of user.numbers || []) if (await isOwnedNumber(n)) kept.push(n);
+    user.numbers = Array.from(new Set([...kept, fallback]));
+    user.activeNumber = fallback;
     await user.save();
   }
 
@@ -52,21 +63,20 @@ export const initiateNewCall = async (req: AuthRequest, res: Response): Promise<
       status: 'initiated',
     });
 
-    const callbackUrl =
-      `${process.env.SERVER_URL}/api/call/twilio-voice` +
-      `?callId=${callRecord._id}&sourceLang=${encodeURIComponent(sourceLanguage)}&targetLang=${encodeURIComponent(targetLanguage)}`;
-
     try {
-      const twilioSid = await initiateCall(callerNumber, toNumber, callbackUrl);
-      callRecord.twilioCallSid = twilioSid;
+      callRecord.providerCallId = await initiateCall(callerNumber, toNumber, {
+        callId: String(callRecord._id),
+        sourceLang: sourceLanguage,
+        targetLang: targetLanguage,
+      });
       callRecord.status = 'ringing';
       await callRecord.save();
-    } catch (twilioError: any) {
+    } catch (providerError: any) {
       callRecord.status = 'failed';
       await callRecord.save();
       res.status(502).json({
         status: 'error',
-        message: twilioError.message || 'Twilio failed to place the call. On trial accounts, verify the destination number in Twilio Console first.',
+        message: providerError.message || 'Telnyx failed to place the call.',
       });
       return;
     }
@@ -115,8 +125,8 @@ export const endActiveCall = async (req: AuthRequest, res: Response): Promise<vo
       return;
     }
 
-    if (call.twilioCallSid) {
-      await endCall(call.twilioCallSid);
+    if (call.providerCallId) {
+      await endCall(call.providerCallId);
     }
 
     call.status = 'completed';
@@ -148,84 +158,91 @@ export const endActiveCall = async (req: AuthRequest, res: Response): Promise<vo
   }
 };
 
-export const twilioVoiceWebhook = async (req: AuthRequest, res: Response): Promise<void> => {
+/* ----------------------------- Telnyx webhooks ----------------------------- */
+
+async function rejectUnverified(req: Request, res: Response): Promise<boolean> {
+  if (await verifyWebhook((req as any).rawBody, req.headers as Record<string, any>)) return false;
+  res.status(401).json({ status: 'error', message: 'Invalid Telnyx signature' });
+  return true;
+}
+
+/** Call Control events for outbound and inbound calls. */
+export const telnyxVoiceWebhook = async (req: Request, res: Response): Promise<void> => {
+  if (await rejectUnverified(req, res)) return;
+  // Acknowledge first; Telnyx retries webhooks that take too long.
+  res.status(200).json({ received: true });
+
   try {
-    const { callId, sourceLang, targetLang } = req.query;
-    const lang = (targetLang as string) || (sourceLang as string) || 'en';
+    const eventType: string | undefined = req.body?.data?.event_type;
+    const payload = req.body?.data?.payload ?? {};
+    const callControlId: string | undefined = payload.call_control_id;
+    const state = decodeClientState<CallClientState>(payload.client_state) ?? {};
+    if (!eventType || !callControlId) return;
 
-    const wssBase = process.env.WSS_URL;
-    const wssUrl = wssBase && !wssBase.includes('localhost')
-      ? `${wssBase.replace(/\/$/, '')}/media-stream?callId=${callId}&sourceLang=${sourceLang}&targetLang=${targetLang}`
-      : undefined;
-
-    const twiml = generateTwimlStream(lang, wssUrl);
-    res.type('text/xml').send(twiml);
-  } catch (error: any) {
-    console.error('Twilio voice webhook error:', error);
-    res.type('text/xml').send(generateTwimlVoiceResponse('An error occurred. Please try again.'));
-  }
-};
-
-export const twilioStatusWebhook = async (req: AuthRequest, res: Response): Promise<void> => {
-  try {
-    const { CallSid, CallStatus } = req.body;
-
-    const call = await Call.findOne({ twilioCallSid: CallSid });
-    if (!call) {
-      res.status(200).send('');
+    if (eventType === 'call.initiated' && payload.direction === 'incoming') {
+      await answerCall(callControlId, { inbound: true });
       return;
     }
 
-    switch (CallStatus) {
-      case 'ringing':
-        call.status = 'ringing';
-        break;
-      case 'in-progress':
-        call.status = 'in-progress';
-        if (!call.startedAt) call.startedAt = new Date();
-        break;
-      case 'completed':
-        call.status = 'completed';
-        call.endedAt = new Date();
-        if (call.startedAt) {
-          call.duration = Math.round((call.endedAt.getTime() - call.startedAt.getTime()) / 1000);
+    const call = state.callId ? await Call.findById(state.callId) : await Call.findOne({ providerCallId: callControlId });
+
+    switch (eventType) {
+      case 'call.answered': {
+        const lang = state.targetLang || state.sourceLang || 'en';
+        if (call && call.status !== 'completed') {
+          call.status = 'in-progress';
+          if (!call.startedAt) call.startedAt = new Date();
+          await call.save();
         }
-        call.cost = Math.ceil(call.duration / 60) * calculateCallCostPerMinute();
+        await speak(
+          callControlId,
+          state.inbound ? 'Hello from Lingua Call. Please try again later.' : 'Connected via Lingua Call.',
+          lang,
+        );
         break;
-      case 'failed':
-      case 'busy':
-      case 'no-answer':
-        call.status = 'failed';
+      }
+      case 'call.hangup': {
+        if (!call || call.status === 'completed') break;
+        if (call.startedAt) {
+          call.status = 'completed';
+          call.endedAt = new Date();
+          call.duration = Math.round((call.endedAt.getTime() - call.startedAt.getTime()) / 1000);
+          call.cost = Math.ceil(call.duration / 60) * calculateCallCostPerMinute();
+        } else {
+          // Busy, rejected, no answer, or cancelled before pickup.
+          call.status = 'failed';
+        }
+        await call.save();
         break;
+      }
     }
-
-    await call.save();
-    res.status(200).send('');
   } catch (error: any) {
-    console.error('Status webhook error:', error);
-    res.status(200).send('');
+    console.error('Telnyx voice webhook error:', error.message);
   }
 };
 
-/** Inbound SMS from Twilio → store message for the user who owns the To number */
-export const twilioSmsWebhook = async (req: AuthRequest, res: Response): Promise<void> => {
+/** Inbound SMS from Telnyx → store message for the user who owns the To number */
+export const telnyxSmsWebhook = async (req: Request, res: Response): Promise<void> => {
+  if (await rejectUnverified(req, res)) return;
+  res.status(200).json({ received: true });
+
   try {
-    const from = normalizePhone(req.body.From || '');
-    const to = normalizePhone(req.body.To || '');
-    const body = (req.body.Body || '').trim();
-    const sid = req.body.MessageSid;
+    if (req.body?.data?.event_type !== 'message.received') return;
 
-    if (!from || !to || !body) {
-      res.type('text/xml').send('<Response></Response>');
-      return;
-    }
+    const payload = req.body.data.payload ?? {};
+    const from = normalizePhone(payload.from?.phone_number || '');
+    const to = normalizePhone(payload.to?.[0]?.phone_number || '');
+    const body = String(payload.text || '').trim();
+    if (!from || !to || !body) return;
 
+    const defaultNumber = process.env.TELNYX_PHONE_NUMBER?.trim();
     const owner = await User.findOne({
       $or: [
         { activeNumber: to },
         { numbers: to },
-        { activeNumber: getTwilioPhoneNumber() },
-        { numbers: getTwilioPhoneNumber() },
+        ...(defaultNumber && normalizePhone(defaultNumber) === to
+          ? [{ activeNumber: defaultNumber }, { numbers: defaultNumber }]
+          : []),
       ],
     });
 
@@ -236,13 +253,13 @@ export const twilioSmsWebhook = async (req: AuthRequest, res: Response): Promise
       message: body,
       direction: 'inbound',
       messageType: 'text',
-      twilioMessageSid: sid,
+      providerMessageId: payload.id,
     });
 
     if (owner) {
       try {
         const io = getIO();
-        const payload = {
+        const socketPayload = {
           senderNumber: from,
           receiverNumber: to,
           message: body,
@@ -250,16 +267,13 @@ export const twilioSmsWebhook = async (req: AuthRequest, res: Response): Promise
           direction: 'inbound',
           timestamp: new Date().toISOString(),
         };
-        io.to(`user:${owner._id}`).emit('receive_message', payload);
-        io.to(`number:${to}`).emit('receive_message', payload);
+        io.to(`user:${owner._id}`).emit('receive_message', socketPayload);
+        io.to(`number:${to}`).emit('receive_message', socketPayload);
       } catch (e) {
         console.warn('Could not emit inbound SMS socket event');
       }
     }
-
-    res.type('text/xml').send('<Response></Response>');
   } catch (error: any) {
-    console.error('Twilio SMS webhook error:', error);
-    res.type('text/xml').send('<Response></Response>');
+    console.error('Telnyx SMS webhook error:', error.message);
   }
 };

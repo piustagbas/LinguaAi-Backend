@@ -11,7 +11,7 @@ export interface ICall extends Document {
   cost: number;
   sourceLanguage?: string;
   targetLanguage?: string;
-  twilioCallSid?: string;
+  providerCallId?: string;
   startedAt?: Date;
   endedAt?: Date;
   createdAt: Date;
@@ -50,7 +50,7 @@ const callSchema = new Schema<ICall>({
   targetLanguage: {
     type: String,
   },
-  twilioCallSid: {
+  providerCallId: {
     type: String,
   },
   startedAt: {

@@ -6,19 +6,28 @@ import Transaction from '../models/Transaction';
 import { translateText, calculateMessageCost } from '../services/translationService';
 import {
   sendSms,
-  getTwilioPhoneNumber,
-  isFakeVirtualNumber,
+  getDefaultPhoneNumber,
+  isOwnedNumber,
   normalizePhone,
-} from '../services/twilioService';
+} from '../services/telnyxService';
+import {
+  DEMO_CONTACT_NAME,
+  DEMO_CONTACT_NUMBER,
+  demoInboxKey,
+  isDemoContact,
+  scheduleDemoReply,
+} from '../services/demoContact';
 
-async function resolveSenderNumber(user: any): Promise<string> {
-  const trial = getTwilioPhoneNumber();
+export async function resolveSenderNumber(user: any): Promise<string> {
+  const fallback = getDefaultPhoneNumber();
   let from = user.activeNumber || user.numbers?.[0];
 
-  if (!from || isFakeVirtualNumber(from)) {
-    from = trial;
-    user.numbers = Array.from(new Set([...(user.numbers || []).filter((n: string) => !isFakeVirtualNumber(n)), trial]));
-    user.activeNumber = trial;
+  if (!(await isOwnedNumber(from))) {
+    from = fallback;
+    const kept = [];
+    for (const n of user.numbers || []) if (await isOwnedNumber(n)) kept.push(n);
+    user.numbers = Array.from(new Set([...kept, fallback]));
+    user.activeNumber = fallback;
     await user.save();
   }
 
@@ -30,6 +39,7 @@ export const getChats = async (req: AuthRequest, res: Response): Promise<void> =
     const user = req.user!;
     const userNumbers = (user.numbers || []).map(normalizePhone);
     if (user.activeNumber) userNumbers.push(normalizePhone(user.activeNumber));
+    userNumbers.push(demoInboxKey(user));
     const uniqueNumbers = Array.from(new Set(userNumbers.filter(Boolean)));
 
     const conversations = await Message.aggregate([
@@ -68,11 +78,11 @@ export const getChats = async (req: AuthRequest, res: Response): Promise<void> =
       conversations.map(async (conv) => {
         const otherNumber = conv._id || conv.lastMessage?.receiverNumber;
         if (!otherNumber) return null;
-        const otherUser = await User.findOne({ numbers: otherNumber });
+        const otherUser = isDemoContact(otherNumber) ? null : await User.findOne({ numbers: otherNumber });
         return {
           id: String(otherNumber),
           otherNumber,
-          otherName: otherUser?.name || otherNumber,
+          otherName: isDemoContact(otherNumber) ? DEMO_CONTACT_NAME : otherUser?.name || otherNumber,
           lastMessage: conv.lastMessage.message,
           lastMessageTranslated: conv.lastMessage.translatedMessage,
           timestamp: conv.lastMessage.timestamp,
@@ -81,7 +91,20 @@ export const getChats = async (req: AuthRequest, res: Response): Promise<void> =
       }),
     );
 
-    res.status(200).json({ status: 'success', data: { chats: chats.filter(Boolean) } });
+    const list = chats.filter(Boolean) as NonNullable<(typeof chats)[number]>[];
+    if (!list.some((c) => isDemoContact(c.otherNumber))) {
+      list.push({
+        id: DEMO_CONTACT_NUMBER,
+        otherNumber: DEMO_CONTACT_NUMBER,
+        otherName: DEMO_CONTACT_NAME,
+        lastMessage: 'Say hi or send a voice note. I reply in Spanish!',
+        lastMessageTranslated: undefined,
+        timestamp: new Date(),
+        unread: 0,
+      });
+    }
+
+    res.status(200).json({ status: 'success', data: { chats: list } });
   } catch (error: any) {
     res.status(500).json({ status: 'error', message: error.message });
   }
@@ -97,6 +120,7 @@ export const getMessages = async (req: AuthRequest, res: Response): Promise<void
 
     const userNumbers = (user.numbers || []).map(normalizePhone);
     if (user.activeNumber) userNumbers.push(normalizePhone(user.activeNumber));
+    userNumbers.push(demoInboxKey(user));
 
     const messages = await Message.find({
       $or: [
@@ -141,6 +165,27 @@ export const sendMessage = async (req: AuthRequest, res: Response): Promise<void
     }
 
     const toNumber = normalizePhone(receiverNumber);
+
+    if (isDemoContact(toNumber)) {
+      const translated = sourceLanguage && targetLanguage && sourceLanguage !== targetLanguage
+        ? await translateText(message, sourceLanguage, targetLanguage)
+        : undefined;
+      const demoMessage = await Message.create({
+        senderId: user._id,
+        senderNumber: normalizePhone(user.activeNumber || ''),
+        receiverNumber: toNumber,
+        message,
+        translatedMessage: translated,
+        sourceLanguage,
+        targetLanguage,
+        direction: 'outbound',
+        messageType: 'text',
+      });
+      scheduleDemoReply({ user, userLanguage: sourceLanguage, contactLanguage: targetLanguage, asVoiceNote: false });
+      res.status(201).json({ status: 'success', data: { message: demoMessage } });
+      return;
+    }
+
     const fromNumber = await resolveSenderNumber(user);
 
     let translatedMessage: string | undefined;
@@ -168,13 +213,13 @@ export const sendMessage = async (req: AuthRequest, res: Response): Promise<void
 
     // SMS body: send translated text when available so the recipient gets their language
     const smsBody = translatedMessage || message;
-    let twilioMessageSid: string | undefined;
+    let providerMessageId: string | undefined;
     try {
-      twilioMessageSid = await sendSms(toNumber, smsBody, fromNumber);
+      providerMessageId = await sendSms(toNumber, smsBody, fromNumber);
     } catch (smsError: any) {
       res.status(502).json({
         status: 'error',
-        message: smsError.message || 'Twilio SMS failed. On trial accounts, verify the destination number first.',
+        message: smsError.message || 'Telnyx SMS failed.',
       });
       return;
     }
@@ -189,7 +234,7 @@ export const sendMessage = async (req: AuthRequest, res: Response): Promise<void
       targetLanguage,
       direction: 'outbound',
       messageType: 'text',
-      twilioMessageSid,
+      providerMessageId,
     });
 
     res.status(201).json({

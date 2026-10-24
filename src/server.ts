@@ -3,7 +3,7 @@ import app from './app';
 import { createServer } from 'http';
 import { initializeSocket } from './sockets';
 import { connectDB } from './config/database';
-import { configureNumberWebhooks, isTwilioConfigured, getTwilioPhoneNumber } from './services/twilioService';
+import { configureWebhooks, isTelnyxConfigured, getDefaultPhoneNumber } from './services/telnyxService';
 
 const PORT = process.env.PORT || 5000;
 
@@ -13,11 +13,11 @@ let io: ReturnType<typeof initializeSocket>;
 connectDB().then(async () => {
   io = initializeSocket(httpServer);
 
-  if (isTwilioConfigured()) {
-    console.log(`Twilio configured: ${getTwilioPhoneNumber()}`);
-    await configureNumberWebhooks();
+  if (isTelnyxConfigured()) {
+    console.log(`Telnyx configured: ${getDefaultPhoneNumber()}`);
+    await configureWebhooks();
   } else {
-    console.warn('Twilio is NOT fully configured — set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER');
+    console.warn('Telnyx is NOT fully configured — set TELNYX_API_KEY and TELNYX_PHONE_NUMBER');
   }
 
   httpServer.listen(Number(PORT), '0.0.0.0', () => {

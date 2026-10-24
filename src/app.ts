@@ -23,6 +23,7 @@ import sttRoutes from './routes/stt';
 import fishAudioRoutes from './routes/fishAudio';
 import legalRoutes from './routes/legal';
 import checkPremiumStatus from './middleware/checkPremiumStatus';
+import { isBurnerEnabled, mountBurner } from './burner';
 
 const app = express();
 
@@ -69,7 +70,7 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'ngrok-skip-browser-warning', 'X-Dummy-User-Id'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'ngrok-skip-browser-warning', 'X-Dummy-User-Id', 'X-Burner-User-Id'],
 }));
 
 const limiter = rateLimit({
@@ -81,7 +82,13 @@ const limiter = rateLimit({
 });
 app.use(limiter);
 
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({
+  limit: '10mb',
+  // Telnyx webhook signatures are computed over the exact raw body.
+  verify: (req, _res, buf) => {
+    if (req.url?.startsWith('/api/call/telnyx-')) (req as any).rawBody = buf.toString('utf8');
+  },
+}));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
 if (process.env.NODE_ENV === 'development') {
@@ -120,6 +127,10 @@ app.get('/health', (req, res) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/legal', legalRoutes);
+
+if (isBurnerEnabled()) {
+  mountBurner(app);
+}
 
 // Public routes (before auth)
 app.use('/api/translate', translateRoutes);

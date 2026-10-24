@@ -11,6 +11,7 @@ import { estimateProsodyFromSource } from '../services/prosodyService';
 import User from '../models/User';
 import Message from '../models/Message';
 import { getIO } from '../sockets';
+import { isDemoContact, scheduleDemoReply } from '../services/demoContact';
 
 const VOICE_NOTES_DIR = path.join(__dirname, '../../uploads/voice_notes');
 if (!fs.existsSync(VOICE_NOTES_DIR)) {
@@ -246,6 +247,10 @@ export const uploadAndSendVoiceNote = async (req: AuthRequest, res: Response): P
       });
     } catch (socketErr) {
       console.error('Socket broadcast error (non-fatal):', socketErr);
+    }
+
+    if (isDemoContact(receiverId) && req.user) {
+      scheduleDemoReply({ user: req.user, userLanguage: sourceLang, contactLanguage: target_lang, asVoiceNote: true });
     }
 
     res.status(201).json({
